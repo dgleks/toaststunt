@@ -132,7 +132,7 @@
         This is raised when any of these functions are called with non-
         wizardly permissions.
 
-  3.2.  Version
+  3.2.  Version (Deprecated/Removed)
 
   Function: STR file_version()
 
