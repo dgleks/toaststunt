@@ -49,7 +49,6 @@ my @options =
 
    # compatibility
    _DDEF => [qw(PLAYER_HUH
-		OWNERSHIP_QUOTA
 		ONLY_32_BITS
 		SAFE_RECYCLE
 	      )],
