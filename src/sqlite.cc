@@ -225,16 +225,28 @@ bf_sqlite_open(Var arglist, Byte next, void *vdata, Objid progr)
         return make_raise_pack(E_QUOTA, "Too many database connections open.", var_ref(zero));
     }
 
-    /* NOTE: This relies on having FileIO. If you don't, you'll need
-     *       a function to resolve a SAFE path. */
-    const char *path = file_resolve_path(arglist.v.list[1].v.str);
-    if (path == nullptr)
+    const char *unresolved_path = arglist.v.list[1].v.str;
+    const char *path = nullptr;
+    int dup_check = -1;
+
+    // Check for :memory: or "" database
+    if (strcmp(unresolved_path, ":memory:") == 0 || strcmp(unresolved_path, "") == 0)
     {
-        free_var(arglist);
-        return make_error_pack(E_INVARG);
+        path = unresolved_path;  // No resolution needed
+    }
+    else
+    {
+        /* NOTE: This relies on having FileIO. If you don't, you'll need
+         *       a function to resolve a SAFE path. */
+        path = file_resolve_path(unresolved_path);
+        if (path == nullptr)
+        {
+            free_var(arglist);
+            return make_error_pack(E_INVARG);
+        }
+        dup_check = database_already_open(path);
     }
 
-    int dup_check = database_already_open(path);
     if (dup_check != -1)
     {
         free_var(arglist);
@@ -258,7 +270,9 @@ bf_sqlite_open(Var arglist, Byte next, void *vdata, Objid progr)
         const char *err = sqlite3_errmsg(handle->id);
         deallocate_handle(index, false);
         return make_raise_pack(E_NONE, err, var_ref(zero));
-    } else {
+    }
+    else
+    {
 #ifdef PCRE_FOUND
         sqlite3_create_function(handle->id, "REGEXP", 2, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr, &sqlite_regexp, nullptr, nullptr);
 #endif
@@ -346,7 +360,7 @@ bf_sqlite_info(Var arglist, Byte next, void *vdata, Objid progr)
 /* The function responsible for the actual execute call.
  * Contains functionality shared by both the threaded and
  * unthreaded builtins. */
-static void sqlite_execute_thread_callback(Var args, Var *r)
+static void sqlite_execute_thread_callback(Var args, Var *r, void *extra_data)
 {
     int index = args.v.list[1].v.num;
     if (!valid_handle(index))
@@ -387,8 +401,12 @@ static void sqlite_execute_thread_callback(Var args, Var *r)
                 sqlite3_bind_double(stmt, x, args.v.list[3].v.list[x].v.fnum);
                 break;
             case TYPE_OBJ:
-                sqlite3_bind_text(stmt, x, object_to_string(&args.v.list[3].v.list[x]),  -1, nullptr);
+            {
+                char *to_string = object_to_string(&args.v.list[3].v.list[x]);
+                sqlite3_bind_text(stmt, x, to_string, -1, SQLITE_TRANSIENT);
+                free(to_string);
                 break;
+            }
         }
     }
 
@@ -452,16 +470,13 @@ bf_sqlite_execute(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_PERM);
     }
 
-    char *human_string = nullptr;
-    asprintf(&human_string, "sqlite_execute: %s", arglist.v.list[2].v.str);
-
-    return background_thread(sqlite_execute_thread_callback, &arglist, human_string);
+    return background_thread(sqlite_execute_thread_callback, &arglist);
 }
 
 /* The function responsible for the actual query call.
  * Contains functionality shared by both the threaded and
  * unthreaded builtins. */
-static void sqlite_query_thread_callback(Var args, Var *r)
+static void sqlite_query_thread_callback(Var args, Var *r, void *extra_data)
 {
     int index = args.v.list[1].v.num;
 
@@ -510,10 +525,7 @@ bf_sqlite_query(Var arglist, Byte next, void *vdata, Objid progr)
         return make_error_pack(E_PERM);
     }
 
-    char *human_string = nullptr;
-    asprintf(&human_string, "sqlite_query: %s", arglist.v.list[2].v.str);
-
-    return background_thread(sqlite_query_thread_callback, &arglist, human_string);
+    return background_thread(sqlite_query_thread_callback, &arglist);
 }
 
 /* Identifies the row ID of the last insert command.
