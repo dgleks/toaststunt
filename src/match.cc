@@ -15,54 +15,515 @@
     Pavel@Xerox.Com
  *****************************************************************************/
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <algorithm>
+#include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
-#include <regex>
 
 #include "config.h"
 #include "db.h"
-#include "structures.h"
-#include "match.h"
-#include "parse_cmd.h"
-#include "storage.h"
-#include "unparse.h"
-#include "utils.h"
-#include "tasks.h"
 #include "list.h"
+#include "match.h"
+#include "server.h"
+#include "structures.h"
+#include "tasks.h"
+#include "utils.h"
 
-Var
-name_and_aliases(Objid player, Objid oid)
-{
-    Var results = new_list(1);
-    results.v.list[1] = str_dup_to_var(db_object_name(oid));
+enum match_type {
+    MATCH_NONE,
+    MATCH_FULL,
+    MATCH_PART,
+};
 
-    Var aliases;
-    db_prop_handle h;
-    h = db_find_property(Var::new_obj(oid), "aliases", &aliases);
-    if (!h.ptr || aliases.type != TYPE_LIST) {
-        // Do nothing it was an empty list.
-    } else {
-        results = listconcat(results, var_ref(aliases));
-    }
-    return results;
-}
-
-struct match_data {
-    Objid player;
-    Var targets;
+struct match_contents_data {
     Var keys;
+    Var contents;
+};
+
+static const std::unordered_map<std::string, int> base_ordinals = {
+    {"first", 1},
+    {"second", 2},
+    {"third", 3},
+    {"fourth", 4},
+    {"fifth", 5},
+    {"sixth", 6},
+    {"seventh", 7},
+    {"eighth", 8},
+    {"ninth", 9},
+    {"tenth", 10},
+    {"eleventh", 11},
+    {"twelfth", 12},
+    {"twelth", 12},
+    {"thirteenth", 13},
+    {"fourteenth", 14},
+    {"fifteenth", 15},
+    {"sixteenth", 16},
+    {"seventeenth", 17},
+    {"seventeeth", 17},
+    {"eighteenth", 18},
+    {"nineteenth", 19},
+    {"twentieth", 20},
+    {"thirtieth", 30},
+    {"fortieth", 40},
+    {"fourtieth", 40},
+    {"fiftieth", 50},
+    {"sixtieth", 60},
+    {"seventieth", 70},
+    {"eightieth", 80},
+    {"ninetieth", 90}
+};
+
+static const std::unordered_map<std::string, int> tens_prefixes = {
+    {"twenty", 20},
+    {"thirty", 30},
+    {"forty", 40},
+    {"fourty", 40},
+    {"fifty", 50},
+    {"sixty", 60},
+    {"seventy", 70},
+    {"eighty", 80},
+    {"ninety", 90},
+    {"ninty", 90}
 };
 
 static int
-match_proc(void *data, Objid oid)
+append_content(void *data, Objid oid)
 {
-    struct match_data *d = (struct match_data *)data;
+    Var *contents = (Var *)data;
 
-    d->targets = listappend(d->targets, Var::new_obj(oid));
-    d->keys = listappend(d->keys, name_and_aliases(d->player, oid));
-
+    *contents = listappend(*contents, Var::new_obj(oid));
     return 0;
+}
+
+static std::string
+lower_string(const char *text)
+{
+    std::string result = text ? text : "";
+
+    std::transform(result.begin(), result.end(), result.begin(),
+                   [](unsigned char c) { return tolower(c); });
+    return result;
+}
+
+static int
+compare_token_vars(const void *lhs, const void *rhs)
+{
+    const Var *left = (const Var *)lhs;
+    const Var *right = (const Var *)rhs;
+
+    return strcasecmp(left->v.str, right->v.str);
+}
+
+static Var
+split_words(const char *text)
+{
+    Var result = new_list(0);
+    const char *p = text;
+
+    if (!text)
+        return result;
+
+    while (*p) {
+        while (*p && isspace((unsigned char)*p))
+            p++;
+
+        if (!*p)
+            break;
+
+        const char *start = p;
+        while (*p && !isspace((unsigned char)*p))
+            p++;
+
+        result = listappend(result, str_dup_to_var(std::string(start, p - start).c_str()));
+    }
+
+    return result;
+}
+
+static Var
+sanitize_string_list(Var raw)
+{
+    Var result = new_list(0);
+
+    if (raw.type == TYPE_STR) {
+        if (raw.v.str && raw.v.str[0] != '\0')
+            result = listappend(result, var_ref(raw));
+    } else if (raw.type == TYPE_LIST) {
+        Var value;
+        int i, count;
+
+        FOR_EACH(value, raw, i, count) {
+            if (value.type == TYPE_STR && value.v.str && value.v.str[0] != '\0')
+                result = listappend(result, var_ref(value));
+        }
+    }
+
+    free_var(raw);
+    return result;
+}
+
+static Var
+sanitize_object_list(Var raw)
+{
+    Var result = new_list(0);
+
+    if (raw.type == TYPE_LIST) {
+        Var value;
+        int i, count;
+
+        FOR_EACH(value, raw, i, count) {
+            if (value.type == TYPE_OBJ && valid(value.v.obj))
+                result = listappend(result, var_ref(value));
+        }
+    }
+
+    free_var(raw);
+    return result;
+}
+
+static Var
+default_aliases(Objid oid)
+{
+    Var aliases = new_list(0);
+    db_prop_handle h = db_find_property(Var::new_obj(oid), "aliases", nullptr);
+
+    if (h.ptr) {
+        Var value = db_property_value(h);
+
+        if (!db_is_property_built_in(h))
+            value = var_ref(value);
+
+        aliases = sanitize_string_list(value);
+    }
+
+    aliases = listinsert(aliases, str_dup_to_var(db_object_name(oid)), 1);
+    return aliases;
+}
+
+static Var
+get_aliases(Objid oid, Objid player)
+{
+    if (valid(player) && server_int_option_cached(SVO_MATCH_MODE) > 0) {
+        Var aliases = new_list(0);
+
+        if (run_server_task(player, Var::new_obj(oid), "aliases", new_list(0), "", &aliases) == OUTCOME_DONE
+                && aliases.type == TYPE_LIST) {
+            return sanitize_string_list(aliases);
+        }
+
+        free_var(aliases);
+    }
+
+    return default_aliases(oid);
+}
+
+static Var
+default_contents(Objid oid)
+{
+    Var contents = new_list(0);
+
+    if (valid(oid))
+        db_for_all_contents(oid, append_content, &contents);
+
+    return contents;
+}
+
+static Var
+get_contents(Objid oid, Objid player)
+{
+    if (valid(player) && server_int_option_cached(SVO_MATCH_MODE) > 0) {
+        Var contents = new_list(0);
+
+        if (run_server_task(player, Var::new_obj(oid), "contents", new_list(0), "", &contents) == OUTCOME_DONE
+                && contents.type == TYPE_LIST) {
+            return sanitize_object_list(contents);
+        }
+
+        free_var(contents);
+    }
+
+    return default_contents(oid);
+}
+
+static Var
+compile_keys_for_player(Var *targets, Objid player)
+{
+    Var &target_list = *targets;
+    Var keys = new_list(0);
+    Var target;
+    int i, count;
+
+    FOR_EACH(target, target_list, i, count) {
+        Var target_keys = new_list(0);
+
+        switch (target.type) {
+            case TYPE_STR:
+                target_keys = listappend(target_keys, str_dup_to_var(target.v.str));
+                break;
+            case TYPE_OBJ:
+                if (!is_valid(target)) {
+                    free_var(target_keys);
+                    free_var(keys);
+                    return new_list(0);
+                }
+
+                free_var(target_keys);
+                target_keys = get_aliases(target.v.obj, player);
+                break;
+            case TYPE_LIST: {
+                Var alias;
+                int j, alias_count;
+
+                FOR_EACH(alias, target, j, alias_count) {
+                    if (alias.type != TYPE_STR) {
+                        free_var(target_keys);
+                        free_var(keys);
+                        return new_list(0);
+                    }
+
+                    if (alias.v.str && alias.v.str[0] != '\0')
+                        target_keys = listappend(target_keys, var_ref(alias));
+                }
+                break;
+            }
+            default:
+                free_var(target_keys);
+                free_var(keys);
+                return new_list(0);
+        }
+
+        keys = listappend(keys, target_keys);
+    }
+
+    return keys;
+}
+
+static std::pair<int, std::string>
+parse_ordinal_token(const char *word)
+{
+    if (!word || !word[0])
+        return std::make_pair(0, std::string());
+
+    const char *p = word;
+    while (*p && isdigit((unsigned char)*p))
+        p++;
+
+    if (p != word && *p == '.') {
+        int ordinal = (int)strtol(word, nullptr, 10);
+        return std::make_pair(ordinal, std::string(p + 1));
+    }
+
+    if (p != word
+            && (!strcasecmp(p, "st")
+                || !strcasecmp(p, "nd")
+                || !strcasecmp(p, "rd")
+                || !strcasecmp(p, "th"))) {
+        int ordinal = (int)strtol(word, nullptr, 10);
+        return std::make_pair(ordinal, std::string());
+    }
+
+    std::string lowered = lower_string(word);
+    auto found = base_ordinals.find(lowered);
+    if (found != base_ordinals.end())
+        return std::make_pair(found->second, std::string());
+
+    std::string::size_type hyphen = lowered.find('-');
+    if (hyphen != std::string::npos) {
+        std::string prefix = lowered.substr(0, hyphen);
+        std::string suffix = lowered.substr(hyphen + 1);
+
+        auto tens = tens_prefixes.find(prefix);
+        auto ones = base_ordinals.find(suffix);
+        if (tens != tens_prefixes.end()
+                && ones != base_ordinals.end()
+                && ones->second > 0
+                && ones->second < 10) {
+            return std::make_pair(tens->second + ones->second, std::string());
+        }
+    }
+
+    return std::make_pair(0, std::string(word));
+}
+
+static Var
+prepare_tokens(Var input)
+{
+    Var tokens = new_list(0);
+
+    if (input.type == TYPE_STR) {
+        tokens = split_words(input.v.str);
+    } else if (input.type == TYPE_LIST) {
+        Var value;
+        int i, count;
+
+        FOR_EACH(value, input, i, count) {
+            if (value.type == TYPE_STR && value.v.str && value.v.str[0] != '\0')
+                tokens = listconcat(tokens, split_words(value.v.str));
+        }
+    } else {
+        free_var(input);
+        return tokens;
+    }
+
+    free_var(input);
+
+    if (listlength(tokens) > 1)
+        qsort(&(tokens.v.list[1]), listlength(tokens), sizeof(Var), compare_token_vars);
+
+    return tokens;
+}
+
+static enum match_type
+match_tokens(Var tokens, Var aliases)
+{
+    std::vector<bool> used(listlength(aliases) + 1, false);
+    enum match_type match = MATCH_NONE;
+    int i, token_count;
+    Var token;
+
+    FOR_EACH(token, tokens, i, token_count) {
+        enum match_type best = MATCH_NONE;
+        int best_index = 0;
+        size_t token_len = strlen(token.v.str);
+        Var alias;
+        int j, alias_count;
+
+        FOR_EACH(alias, aliases, j, alias_count) {
+            size_t alias_len;
+            enum match_type candidate;
+
+            if (used[j])
+                continue;
+
+            alias_len = strlen(alias.v.str);
+            if (token_len > alias_len)
+                continue;
+
+            if (strncasecmp(alias.v.str, token.v.str, token_len))
+                continue;
+
+            candidate = token_len == alias_len ? MATCH_FULL : MATCH_PART;
+            if (candidate > best) {
+                best = candidate;
+                best_index = j;
+                if (candidate == MATCH_FULL)
+                    break;
+            }
+        }
+
+        if (best == MATCH_NONE)
+            return MATCH_NONE;
+
+        used[best_index] = true;
+        match = (enum match_type) std::max((int) match, (int) best);
+    }
+
+    return match;
+}
+
+static enum match_type
+match_target(Var tokens, Var target)
+{
+    enum match_type best = MATCH_NONE;
+
+    if (target.type == TYPE_STR) {
+        Var alias_tokens = prepare_tokens(var_ref(target));
+
+        if (listlength(alias_tokens) > 0)
+            best = match_tokens(tokens, alias_tokens);
+
+        free_var(alias_tokens);
+    } else if (target.type == TYPE_LIST) {
+        Var alias;
+        int i, count;
+
+        FOR_EACH(alias, target, i, count) {
+            if (alias.type != TYPE_STR || !alias.v.str || alias.v.str[0] == '\0')
+                continue;
+
+            Var alias_tokens = prepare_tokens(var_ref(alias));
+            enum match_type match = MATCH_NONE;
+
+            if (listlength(alias_tokens) > 0)
+                match = match_tokens(tokens, alias_tokens);
+
+            free_var(alias_tokens);
+
+            if (match == MATCH_FULL)
+                return MATCH_FULL;
+            if (match == MATCH_PART)
+                best = MATCH_PART;
+        }
+    }
+
+    return best;
+}
+
+static match_contents_data
+contents_for_match(Objid player)
+{
+    match_contents_data result = {new_list(0), new_list(0)};
+
+    if (valid(player) && server_int_option_cached(SVO_MATCH_MODE) >= 2) {
+        Var raw = new_list(0);
+
+        if (run_server_task(player, Var::new_obj(player), "contents_for_match", new_list(0), "", &raw) == OUTCOME_DONE
+                && raw.type == TYPE_LIST
+                && listlength(raw) == 2
+                && raw.v.list[1].type == TYPE_LIST
+                && raw.v.list[2].type == TYPE_LIST
+                && listlength(raw.v.list[1]) == listlength(raw.v.list[2])) {
+            Var raw_keys = var_ref(raw.v.list[1]);
+            Var raw_contents = var_ref(raw.v.list[2]);
+            Var keys = listlength(raw_keys) == 0 ? new_list(0) : compile_keys_for_player(&raw_keys, player);
+            Var contents = sanitize_object_list(raw_contents);
+            bool valid_pair = listlength(keys) == listlength(raw_keys)
+                              && listlength(keys) == listlength(contents);
+
+            free_var(raw_keys);
+            free_var(raw);
+
+            if (valid_pair) {
+                result.keys = keys;
+                result.contents = contents;
+                return result;
+            }
+
+            free_var(keys);
+            free_var(contents);
+        } else if (raw.type != TYPE_NONE) {
+            free_var(raw);
+        }
+    }
+
+    Objid location = db_object_location(player);
+    int step;
+    Objid oid;
+
+    for (oid = player, step = 0; step < 2; oid = location, step++) {
+        if (!valid(oid))
+            continue;
+
+        result.contents = listconcat(result.contents, get_contents(oid, player));
+    }
+
+    Var content;
+    int i, count;
+    FOR_EACH(content, result.contents, i, count)
+        result.keys = listappend(result.keys, get_aliases(content.v.obj, player));
+
+    return result;
+}
+
+Var
+compile_keys(Var *targets)
+{
+    return compile_keys_for_player(targets, NOTHING);
 }
 
 Objid
@@ -70,7 +531,9 @@ match_object(Objid player, const char *name)
 {
     if (name[0] == '\0')
         return NOTHING;
-    if (name[0] == '#' && is_wizard(player)) {
+    if (!valid(player))
+        return FAILED_MATCH;
+    if (is_programmer(player) && name[0] == '#') {
         char *p;
         Objid r = strtol(name + 1, &p, 10);
 
@@ -78,220 +541,94 @@ match_object(Objid player, const char *name)
             return FAILED_MATCH;
         return r;
     }
-    if (!valid(player))
-        return FAILED_MATCH;
+    if (is_programmer(player) && name[0] == '$') {
+        Objid r = get_system_object(name + 1);
+
+        if (!valid(r))
+            return FAILED_MATCH;
+        return r;
+    }
     if (!strcasecmp(name, "me"))
         return player;
     if (!strcasecmp(name, "here"))
         return db_object_location(player);
-        
-    int step;
-    Objid oid;
-    Objid loc = db_object_location(player);
-    struct match_data d = {player, new_list(0), new_list(0)};
-    d.player = player;
-    for (oid = player, step = 0; step < 2; oid = loc, step++) {
-        if (!valid(oid))
-            continue;
-        db_for_all_contents(oid, match_proc, &d);
-    }
-    
-    std::vector<int> matches = complex_match(name, &d.keys);
+
+    match_contents_data data = contents_for_match(player);
+    std::vector<int> matches = complex_match(name, &data.keys);
     Objid result = AMBIGUOUS;
-    if (matches.size() <= 0) {
+
+    if (matches.empty()) {
         result = FAILED_MATCH;
     } else if (matches.size() == 1) {
-        result = d.targets.v.list[matches.back()].v.obj;
+        result = data.contents.v.list[matches[0]].v.obj;
     }
-    
-    free_var(d.keys);
-    free_var(d.targets);
+
+    free_var(data.keys);
+    free_var(data.contents);
     return result;
 }
 
-#define NUM_ORDINALS 19
-#define MAX_ORDINAL_STRINGS 4
-int findOrdinalIndex(const char* str, const char* ordinals[NUM_ORDINALS][MAX_ORDINAL_STRINGS]) {
-    for (int i = 0; i < NUM_ORDINALS; ++i) {
-        for (int j = 0; ordinals[i][j] != NULL; ++j) {
-            if (!strcasecmp(str, ordinals[i][j])) {
-                return i;
-            }
-        }
-    }
-    return -1;  // Return -1 if no match is found
-}
-
-const char* ordinals[NUM_ORDINALS][MAX_ORDINAL_STRINGS] = {
-    {"first", NULL},
-    {"second", "twenty", "twentieth", NULL},
-    {"third", "thirty", "thirtieth", NULL},
-    {"fourth", "fourtieth", "fourty", NULL},
-    {"fifth", "fiftieth", "fifty", NULL},
-    {"sixth", "sixtieth", "sixty", NULL},
-    {"seventh", "seventieth", "seventy", NULL},
-    {"eighth", "eightieth", "eighty", NULL},
-    {"ninth", "ninetieth", "ninty", NULL},
-    {"tenth", NULL},
-    {"eleventh", NULL},
-    {"twelth", NULL},
-    {"thirteenth", NULL},
-    {"fourteenth", NULL},
-    {"fifteenth", NULL},
-    {"sixteenth", NULL},
-    {"seventeeth", NULL},
-    {"eighteenth", NULL},
-    {"nineteenth", NULL}
-};
-
-int
-parse_ordinal(const char* word) {
-    const std::regex e ("(\\d+)(th|st|nd|rd)");
-
-    // First order of operations is to split up the ordinal into tokens.
-    Var tokens = new_list(0);
-    char *found, *return_string, *freeme;
-    freeme = return_string = strdup(word);
-    found = strtok(return_string, "-");
-    while (found != nullptr) {
-        tokens = listappend(tokens, str_dup_to_var(found));
-        found = strtok(nullptr, "-");
-    }
-
-    std::vector<int> ordinalTokens;
-    for (int i=1;i <= tokens.v.list[0].v.num;i++) {
-        // Easiest matching: 1. 2. etc.
-        Var token = tokens.v.list[i];
-
-        if (memo_strlen(token.v.str) > 1 && token.v.str[memo_strlen(token.v.str) - 1] == '.') {
-            try {
-                ordinalTokens.push_back(atoi(strndup(token.v.str, memo_strlen(token.v.str) - 2)));
-            } catch (...) {
-                free_var(tokens);
-                free(freeme);
-                return FAILED_MATCH;
-            }
-        }
-
-        // Brute force ordinal matching
-        int ordinalIndex = findOrdinalIndex(token.v.str, ordinals);
-        if (ordinalIndex != -1) {
-            ordinalTokens.push_back(ordinalIndex + 1);
-            continue;
-        }
-        
-        // Third order matching, try matching 1st, etc.
-        std::smatch sm;
-        std::string str(token.v.str);
-        if (std::regex_search(str, sm, e) && sm.size() > 1) {
-            try {
-                ordinalTokens.push_back(std::stoi(sm.str(1)));
-            } catch (...) {
-                free_var(tokens);
-                free(freeme);
-                return FAILED_MATCH;
-            }
-        }
-    }
-
-    int ordinal;
-    if (ordinalTokens.size() == 1) {
-        free_var(tokens);
-        free(freeme);
-        return ordinalTokens[0];
-    } else if (ordinalTokens.size() == 2) {
-        ordinal = ordinalTokens[0] * 10;
-        ordinal = ordinal + ordinalTokens[1];
-        free_var(tokens);
-        free(freeme);
-        return ordinal;
-    }
-    free_var(tokens);
-    free(freeme);
-    return FAILED_MATCH;
-}
-
 std::vector<int>
-complex_match(const char* inputSubject, Var *targets) {
-    // Guard check for no targets
-    if (targets->v.list[0].v.num <= 0) return {};
+complex_match(const char *subject, Var *targets)
+{
+    std::vector<int> full_matches;
+    std::vector<int> part_matches;
 
-    Var subjectWords = new_list(0);
-    char *found, *return_string, *freeme;
-    freeme = return_string = strdup(inputSubject);
-    found = strtok(return_string, " ");
-    while (found != nullptr) {
-        subjectWords = listappend(subjectWords, str_dup_to_var(found));
-        found = strtok(nullptr, " ");
-    }
-    // Guard check for no subject
-    if (subjectWords.v.list[0].v.num <= 0) {
-        free_var(subjectWords);
-        free(freeme);
-        return {};
-    }
+    if (!subject || subject[0] == '\0' || !targets || targets->type != TYPE_LIST || listlength(*targets) <= 0)
+        return full_matches;
 
-    // Ordinal matches 
-    int ordinal = parse_ordinal(subjectWords.v.list[1].v.str);
-    const char* subject = str_dup(inputSubject);
-    if (ordinal <= 0)  {
-        // Safety in case ordinal didn't match
-        ordinal = 0; 
-    } else {
-        subjectWords = listdelete(subjectWords, 1);
-        if (subjectWords.v.list[0].v.num <= 0) return {};
-        // subject = boost::algorithm::join(subjectWords, " ");
-        Stream* s = new_stream(100);
-        for (int i=1; i <= subjectWords.v.list[0].v.num; i++) {
-            stream_add_string(s, subjectWords.v.list[i].v.str);
-            if (i < subjectWords.v.list[0].v.num) stream_add_char(s, ' ');
-        }
-        subject = str_dup(stream_contents(s));
-        free_stream(s);
-    }
+    Var tokens = split_words(subject);
+    int ordinal = 0;
 
-    // Clear up this since we don't need it anymore...
-    free_var(subjectWords);
-    free(freeme);
-    
-    std::vector<int> exactMatches, startMatches, containMatches;
-    
-    for(int i = 1; i <= targets->v.list[0].v.num; i++) {
-        for(int i2 = 1 ; i2 <= targets->v.list[i].v.list[0].v.num; i2++) {
-            const char* alias = targets->v.list[i].v.list[i2].v.str;
-            
-            bool found_match = false;
-            if(!strcasecmp(subject, alias)) {
-                if (ordinal > 0 && ordinal == (exactMatches.size() + 1)) {
-                    return {i};
-                }
-                exactMatches.push_back(i);
-                found_match = true;
-            } 
-            
-            if (strindex(alias, memo_strlen(alias), subject, memo_strlen(subject), 0) == 1) {
-                startMatches.push_back(i);
-                found_match = true;
+    if (listlength(tokens) >= 1) {
+        std::pair<int, std::string> parsed = parse_ordinal_token(tokens.v.list[1].v.str);
+
+        if (parsed.first > 0) {
+            ordinal = parsed.first;
+            if (parsed.second.empty()) {
+                tokens = listdelete(tokens, 1);
+            } else {
+                free_var(tokens.v.list[1]);
+                tokens.v.list[1] = str_dup_to_var(parsed.second.c_str());
             }
-            
-            if (strindex(alias, memo_strlen(alias), subject, memo_strlen(subject), 0) >= 1) {
-                containMatches.push_back(i);
-                found_match = true;
-            }
-
-            if (found_match) break;
         }
     }
-    
+
+    tokens = prepare_tokens(tokens);
+
+    if (listlength(tokens) <= 0) {
+        free_var(tokens);
+        return full_matches;
+    }
+
+    Var &target_list = *targets;
+    Var target;
+    int i, count;
+    FOR_EACH(target, target_list, i, count) {
+        switch (match_target(tokens, target)) {
+            case MATCH_FULL:
+                full_matches.push_back(i);
+                break;
+            case MATCH_PART:
+                part_matches.push_back(i);
+                break;
+            case MATCH_NONE:
+                break;
+        }
+    }
+
+    free_var(tokens);
+
     if (ordinal > 0) {
-        if(ordinal <= exactMatches.size()) return {exactMatches[ordinal - 1]};
-        if(ordinal <= startMatches.size()) return {startMatches[ordinal - 1]};
-        if(ordinal <= containMatches.size()) return {containMatches[ordinal - 1]};
-        return {};
+        std::vector<int> ordinal_match;
+
+        if ((size_t) ordinal <= full_matches.size())
+            ordinal_match.push_back(full_matches[ordinal - 1]);
+        else if ((size_t) ordinal <= part_matches.size())
+            ordinal_match.push_back(part_matches[ordinal - 1]);
+
+        return ordinal_match;
     }
 
-    if(exactMatches.size() > 0) return exactMatches;
-    if(startMatches.size() > 0) return startMatches;
-    if(containMatches.size() > 0) return containMatches;
-    return {};
+    return full_matches.empty() ? part_matches : full_matches;
 }

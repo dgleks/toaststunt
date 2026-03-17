@@ -1314,51 +1314,6 @@ bf_pluralize(Var arglist, Byte next, void *vdata, Objid progr)
 }
 
 
-Var
-compile_keys(Var *targets)
-{
-    Var keys = new_list(0);
-    Var target_keys;
-    for (int i = 1; i <= targets->v.list[0].v.num; i++) {
-        switch(targets->v.list[i].type) {
-            case TYPE_STR:
-                target_keys = new_list(1);
-                target_keys.v.list[1] = str_dup_to_var(targets->v.list[i].v.str);
-                keys = listappend(keys, target_keys);
-                break;
-            case TYPE_OBJ:
-                if (!is_valid(targets->v.list[i])) {
-                    free_var(keys);
-                    keys = new_list(0);
-                    return keys;
-                }
-                keys = listappend(keys, name_and_aliases(NOTHING, targets->v.list[i].v.obj));
-                break;
-            case TYPE_LIST:
-                target_keys = new_list(targets->v.list[i].v.list[0].v.num);
-                for (int i2 = 1; i2 <= target_keys.v.list[0].v.num; i2++) {
-                    switch (targets->v.list[i].v.list[i2].type) {
-                        case TYPE_STR:
-                            target_keys.v.list[i2] = str_dup_to_var(targets->v.list[i].v.list[i2].v.str);
-                            break;
-                        default:
-                            free_var(target_keys);
-                            free_var(keys);
-                            keys = new_list(0);
-                            return keys;
-                    }
-                }
-                keys = listappend(keys, target_keys);
-                break;
-            default:
-                free_var(keys);
-                keys = new_list(0);
-                return keys;
-        }
-    }
-    return keys;
-}
-
 static package
 bf_complex_match(Var arglist, Byte next, void *vdata, Objid progr)
 {   /* (subject, targets [, keys]) */
@@ -1380,7 +1335,7 @@ bf_complex_match(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     // // Now that we have our keys parsed out, the only thing left to do is run a match.
-    std::vector<int> matches = complex_match(str_dup(arglist.v.list[1].v.str), &keys);
+    std::vector<int> matches = complex_match(arglist.v.list[1].v.str, &keys);
     Var r = new_list(0);
     for (int i=0;i < matches.size();i++) {
         r = listappend(r, var_ref(arglist.v.list[2].v.list[matches[i]]));

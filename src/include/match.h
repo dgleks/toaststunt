@@ -15,10 +15,16 @@
     Pavel@Xerox.Com
  *****************************************************************************/
 
-#include "config.h"
-#include "structures.h"
+#ifndef EXT_MATCH_H
+#define EXT_MATCH_H 1
+
 #include <vector>
 
-extern Var name_and_aliases(Objid player, Objid oid);
+#include "config.h"
+#include "structures.h"
+
+extern Var compile_keys(Var *targets);
 extern Objid match_object(Objid player, const char *name);
-extern std::vector<int> complex_match(const char* subject, Var* targets);
+extern std::vector<int> complex_match(const char *subject, Var *targets);
+
+#endif
