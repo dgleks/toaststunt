@@ -496,16 +496,25 @@ expr:
 	| tID '(' arglist ')'
 		{
 		    unsigned f_no;
+                    int use_call_function;
 
 		    $$ = alloc_expr(EXPR_CALL);
-		    if ((f_no = number_func_by_name($1)) == FUNC_NOT_FOUND) {
+		    f_no = number_func_by_name($1);
+                    use_call_function
+                        = (f_no == FUNC_NOT_FOUND
+                           || (language_version < DBV_BiFuncId16
+                               && f_no > max_encoded_bi_func_id(language_version)));
+		    if (use_call_function) {
 			/* Replace with call_function("$1", @args) */
 			Expr           *fname = alloc_var(TYPE_STR);
 			Arg_List       *a = alloc_arg_list(ARG_NORMAL, fname);
 
 			fname->e.var.v.str = $1;
 			a->next = $3;
-			warning("Unknown built-in function: ", $1);
+                        if (f_no == FUNC_NOT_FOUND)
+			    warning("Unknown built-in function: ", $1);
+                        else
+                            warning("Built-in function requires newer language version, using call_function(): ", $1);
 			$$->e.call.func = number_func_by_name("call_function");
 			$$->e.call.args = a;
 		    } else {

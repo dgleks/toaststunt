@@ -16,10 +16,12 @@
  *****************************************************************************/
 
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <algorithm> // std::sort
 #include "dependencies/strnatcmp.c" // natural sorting
 #include <mutex>
+#include <string>
 #include <vector>
 #include <regex>
 #include <unordered_map>
@@ -1925,6 +1927,310 @@ bf_chr(Var arglist, Byte next, void *vdata, Objid progr)
     return p;
 }
 
+typedef enum : Byte {
+    STR_OP_LEFT = 1,
+    STR_OP_RIGHT,
+    STR_OP_BOTH
+} string_op_mode;
+
+static int
+get_single_char_arg(Var arglist, int index, char *out)
+{
+    if (arglist.v.list[0].v.num >= index) {
+        if (memo_strlen(arglist.v.list[index].v.str) != 1)
+            return 0;
+        *out = arglist.v.list[index].v.str[0];
+    }
+
+    return 1;
+}
+
+static std::string
+trim_string(const char *text, char c, string_op_mode mode)
+{
+    std::string result = text ? text : "";
+    std::string::size_type start = 0;
+    std::string::size_type end = result.size();
+
+    if (mode & STR_OP_LEFT) {
+        while (start < end && result[start] == c)
+            start++;
+    }
+
+    if (mode & STR_OP_RIGHT) {
+        while (end > start && result[end - 1] == c)
+            end--;
+    }
+
+    return result.substr(start, end - start);
+}
+
+static std::string
+pad_string(const char *text, int width, char c, string_op_mode mode)
+{
+    std::string source = text ? text : "";
+    int source_length = memo_strlen(source.c_str());
+
+    if (width <= source_length)
+        return source;
+
+    int padding = width - source_length;
+    int left = 0;
+    int right = 0;
+
+    switch (mode) {
+        case STR_OP_LEFT:
+            left = padding;
+            break;
+        case STR_OP_RIGHT:
+            right = padding;
+            break;
+        case STR_OP_BOTH:
+            left = padding / 2;
+            right = padding - left;
+            break;
+    }
+
+    return std::string(left, c) + source + std::string(right, c);
+}
+
+static package
+bf_str_trim(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    char c = ' ';
+
+    if (!get_single_char_arg(arglist, 2, &c)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
+
+    Var result = str_dup_to_var(trim_string(arglist.v.list[1].v.str, c, STR_OP_BOTH).c_str());
+    free_var(arglist);
+    return make_var_pack(result);
+}
+
+static package
+bf_str_triml(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    char c = ' ';
+
+    if (!get_single_char_arg(arglist, 2, &c)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
+
+    Var result = str_dup_to_var(trim_string(arglist.v.list[1].v.str, c, STR_OP_LEFT).c_str());
+    free_var(arglist);
+    return make_var_pack(result);
+}
+
+static package
+bf_str_trimr(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    char c = ' ';
+
+    if (!get_single_char_arg(arglist, 2, &c)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
+
+    Var result = str_dup_to_var(trim_string(arglist.v.list[1].v.str, c, STR_OP_RIGHT).c_str());
+    free_var(arglist);
+    return make_var_pack(result);
+}
+
+static package
+bf_str_pad(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    char c = ' ';
+    int width = arglist.v.list[2].v.num;
+
+    if (width < 0 || !get_single_char_arg(arglist, 3, &c)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
+
+    Var result = str_dup_to_var(pad_string(arglist.v.list[1].v.str, width, c, STR_OP_BOTH).c_str());
+    free_var(arglist);
+    return make_var_pack(result);
+}
+
+static package
+bf_str_padr(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    char c = ' ';
+    int width = arglist.v.list[2].v.num;
+
+    if (width < 0 || !get_single_char_arg(arglist, 3, &c)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
+
+    Var result = str_dup_to_var(pad_string(arglist.v.list[1].v.str, width, c, STR_OP_RIGHT).c_str());
+    free_var(arglist);
+    return make_var_pack(result);
+}
+
+static package
+bf_str_padl(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    char c = ' ';
+    int width = arglist.v.list[2].v.num;
+
+    if (width < 0 || !get_single_char_arg(arglist, 3, &c)) {
+        free_var(arglist);
+        return make_error_pack(E_INVARG);
+    }
+
+    Var result = str_dup_to_var(pad_string(arglist.v.list[1].v.str, width, c, STR_OP_LEFT).c_str());
+    free_var(arglist);
+    return make_var_pack(result);
+}
+
+static package
+bf_uppercase(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    std::string result = arglist.v.list[1].v.str;
+
+    std::transform(result.begin(), result.end(), result.begin(),
+                   [](unsigned char c) { return (char) toupper(c); });
+
+    free_var(arglist);
+    return make_var_pack(str_dup_to_var(result.c_str()));
+}
+
+static package
+bf_lowercase(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    std::string result = arglist.v.list[1].v.str;
+
+    std::transform(result.begin(), result.end(), result.begin(),
+                   [](unsigned char c) { return (char) tolower(c); });
+
+    free_var(arglist);
+    return make_var_pack(str_dup_to_var(result.c_str()));
+}
+
+static std::string
+escape_string(const char *text)
+{
+    std::string result;
+    const unsigned char *ptr = (const unsigned char *) (text ? text : "");
+
+    while (*ptr) {
+        unsigned char c = *ptr++;
+
+        switch (c) {
+            case '\a': result += "\\a"; break;
+            case '\b': result += "\\b"; break;
+            case '\033': result += "\\e"; break;
+            case '\f': result += "\\f"; break;
+            case '\n': result += "\\n"; break;
+            case '\r': result += "\\r"; break;
+            case '\t': result += "\\t"; break;
+            case '\v': result += "\\v"; break;
+            case '\\': result += "\\\\"; break;
+            case '\?': result += "\\?"; break;
+            case '\'': result += "\\'"; break;
+            case '\"': result += "\\\""; break;
+            default:
+                if (isprint(c)) {
+                    result += (char) c;
+                } else {
+                    char buf[5];
+                    snprintf(buf, sizeof(buf), "\\%03o", c);
+                    result += buf;
+                }
+                break;
+        }
+    }
+
+    return result;
+}
+
+static package
+bf_str_escape(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    Var result = str_dup_to_var(escape_string(arglist.v.list[1].v.str).c_str());
+    free_var(arglist);
+    return make_var_pack(result);
+}
+
+static int
+read_octal_escape(const char *text, int *consumed)
+{
+    int value = 0;
+    int digits = 0;
+
+    while (digits < 3 && text[digits] >= '0' && text[digits] <= '7') {
+        value = (value * 8) + (text[digits] - '0');
+        digits++;
+    }
+
+    *consumed = digits;
+    return value;
+}
+
+static std::string
+unescape_string(const char *text)
+{
+    std::string result;
+    const char *ptr = text ? text : "";
+
+    while (*ptr) {
+        if (*ptr != '\\') {
+            result += *ptr++;
+            continue;
+        }
+
+        ptr++;
+        if (*ptr == '\0') {
+            result += '\\';
+            break;
+        }
+
+        if (*ptr >= '0' && *ptr <= '7') {
+            int consumed = 0;
+            int value = read_octal_escape(ptr, &consumed);
+
+            ptr += consumed;
+            if (value != 0)
+                result += (char) value;
+            continue;
+        }
+
+        switch (*ptr++) {
+            case 'a': result += '\a'; break;
+            case 'b': result += '\b'; break;
+            case 'e': result += '\033'; break;
+            case 'f': result += '\f'; break;
+            case 'n': result += '\n'; break;
+            case 'r': result += '\r'; break;
+            case 't': result += '\t'; break;
+            case 'v': result += '\v'; break;
+            case '\\': result += '\\'; break;
+            case '?': result += '\?'; break;
+            case '\'': result += '\''; break;
+            case '"': result += '"'; break;
+            case '0':
+                break;
+            default:
+                result += ptr[-1];
+                break;
+        }
+    }
+
+    return result;
+}
+
+static package
+bf_str_unescape(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    Var result = str_dup_to_var(unescape_string(arglist.v.list[1].v.str).c_str());
+    free_var(arglist);
+    return make_var_pack(result);
+}
+
 void
 register_list(void)
 {
@@ -1970,4 +2276,14 @@ register_list(void)
                       TYPE_STR, TYPE_STR, TYPE_STR, TYPE_ANY);
     register_function("strtr", 3, 4, bf_strtr,
                       TYPE_STR, TYPE_STR, TYPE_STR, TYPE_ANY);
+    register_function("strtrim", 1, 2, bf_str_trim, TYPE_STR, TYPE_STR);
+    register_function("strtriml", 1, 2, bf_str_triml, TYPE_STR, TYPE_STR);
+    register_function("strtrimr", 1, 2, bf_str_trimr, TYPE_STR, TYPE_STR);
+    register_function("strpad", 2, 3, bf_str_pad, TYPE_STR, TYPE_INT, TYPE_STR);
+    register_function("strpadr", 2, 3, bf_str_padr, TYPE_STR, TYPE_INT, TYPE_STR);
+    register_function("strpadl", 2, 3, bf_str_padl, TYPE_STR, TYPE_INT, TYPE_STR);
+    register_function("strupper", 1, 1, bf_uppercase, TYPE_STR);
+    register_function("strlower", 1, 1, bf_lowercase, TYPE_STR);
+    register_function("strescape", 1, 1, bf_str_escape, TYPE_STR);
+    register_function("strunescape", 1, 1, bf_str_unescape, TYPE_STR);
 }

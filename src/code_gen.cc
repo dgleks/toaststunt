@@ -18,6 +18,7 @@
 #include <limits.h>
 
 #include "ast.h"
+#include "functions.h"
 #include "opcode.h"
 #include "program.h"
 #include "server.h"
@@ -48,6 +49,7 @@ struct fixup {
 typedef struct fixup Fixup;
 
 struct gstate {
+    DB_Version version;
     unsigned total_var_refs;    /* For duplicating an old bug... */
     unsigned num_literals, max_literals;
     Var *literals;
@@ -106,6 +108,7 @@ typedef struct state State;
 static void
 init_gstate(GState * gstate)
 {
+    gstate->version = current_db_version;
     gstate->total_var_refs = 0;
     gstate->num_literals = gstate->num_fork_vectors = 0;
     gstate->max_literals = gstate->max_fork_vectors = 0;
@@ -192,6 +195,22 @@ emit_extended_byte(Byte b, State * state)
 {
     emit_byte(OP_EXTENDED, state);
     emit_byte(b, state);
+}
+
+static void
+emit_function_id(unsigned id, State *state)
+{
+    const DB_Version version = state->gstate->version;
+
+    if (id > max_encoded_bi_func_id(version))
+        panic_moo("Built-in function id does not fit in this language version");
+
+    if (bi_func_id_bytes(version) == 1) {
+        emit_byte((Byte) id, state);
+    } else {
+        emit_byte((Byte) ((id >> 8) & 0xFF), state);
+        emit_byte((Byte) (id & 0xFF), state);
+    }
 }
 
 static int
@@ -809,7 +828,7 @@ generate_expr(Expr * expr, State * state)
         case EXPR_CALL:
             generate_arg_list(expr->e.call.args, state);
             emit_byte(OP_BI_FUNC_CALL, state);
-            emit_byte(expr->e.call.func, state);
+            emit_function_id(expr->e.call.func, state);
             break;
         case EXPR_VERB:
             generate_expr(expr->e.verb.obj, state);
@@ -1392,6 +1411,7 @@ generate_code(Stmt * stmt, DB_Version version)
     GState gstate;
 
     init_gstate(&gstate);
+    gstate.version = version;
 
     prog->main_vector = stmt_to_code(stmt, &gstate);
     prog->version = version;

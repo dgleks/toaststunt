@@ -16,6 +16,7 @@
  *****************************************************************************/
 
 #include <stdarg.h>
+#include <vector>
 
 #include "bf_register.h"
 #include "config.h"
@@ -54,6 +55,7 @@ static registry bi_function_registries[] =
     register_functions,
     register_list,
     register_log,
+    register_match,
     register_map,
     register_numbers,
     register_objects,
@@ -86,6 +88,18 @@ register_bi_functions()
 	(void) (*(bi_function_registries[loop])) ();
 }
 
+unsigned
+bi_func_id_bytes(DB_Version version)
+{
+    return version >= DBV_BiFuncId16 ? 2u : 1u;
+}
+
+unsigned
+max_encoded_bi_func_id(DB_Version version)
+{
+    return version >= DBV_BiFuncId16 ? (MAX_FUNC - 1) : 0xffu;
+}
+
 /*** register ***/
 
 struct bft_entry {
@@ -101,8 +115,13 @@ struct bft_entry {
     int _protected;
 };
 
-static struct bft_entry bf_table[MAX_FUNC];
-static unsigned top_bf_table = 0;
+static std::vector<bft_entry> bf_table;
+
+static unsigned
+builtin_function_count()
+{
+    return static_cast<unsigned>(bf_table.size());
+}
 
 static unsigned
 register_common(const char *name, int minargs, int maxargs, bf_type func,
@@ -115,31 +134,36 @@ register_common(const char *name, int minargs, int maxargs, bf_type func,
     if (!s)
         s = new_stream(30);
 
-    if (top_bf_table == MAX_FUNC) {
+    if (builtin_function_count() >= MAX_FUNC) {
 	errlog("too many functions.  %s cannot be registered.\n", name);
-	return 0;
+	return FUNC_NOT_FOUND;
     }
-    bf_table[top_bf_table].name = str_dup(name);
+
+    bft_entry entry;
+
+    entry.name = str_dup(name);
     stream_printf(s, "protect_%s", name);
-    bf_table[top_bf_table].protect_str = str_dup(reset_stream(s));
+    entry.protect_str = str_dup(reset_stream(s));
     stream_printf(s, "bf_%s", name);
-    bf_table[top_bf_table].verb_str = str_dup(reset_stream(s));
-    bf_table[top_bf_table].minargs = minargs;
-    bf_table[top_bf_table].maxargs = maxargs;
-    bf_table[top_bf_table].func = func;
-    bf_table[top_bf_table].read = read;
-    bf_table[top_bf_table].write = write;
-    bf_table[top_bf_table]._protected = 0;
+    entry.verb_str = str_dup(reset_stream(s));
+    entry.minargs = minargs;
+    entry.maxargs = maxargs;
+    entry.func = func;
+    entry.read = read;
+    entry.write = write;
+    entry._protected = 0;
 
     if (num_arg_types > 0)
-	bf_table[top_bf_table].prototype =
+	entry.prototype =
 	    (var_type *)mymalloc(num_arg_types * sizeof(var_type), M_PROTOTYPE);
     else
-	bf_table[top_bf_table].prototype = nullptr;
+	entry.prototype = nullptr;
     for (va_index = 0; va_index < num_arg_types; va_index++)
-	bf_table[top_bf_table].prototype[va_index] = (var_type)va_arg(args, int);
+	entry.prototype[va_index] = (var_type)va_arg(args, int);
 
-    return top_bf_table++;
+    bf_table.push_back(entry);
+
+    return builtin_function_count() - 1;
 }
 
 unsigned
@@ -176,7 +200,7 @@ static const char *func_not_found_msg = "no such function";
 const char *
 name_func_by_num(unsigned n)
 {				/* used by unparse only */
-    if (n >= top_bf_table)
+    if (n >= builtin_function_count())
 	return func_not_found_msg;
     else
         return bf_table[n].name;
@@ -187,7 +211,7 @@ number_func_by_name(const char *name)
 {				/* used by parser only */
     unsigned i;
 
-    for (i = 0; i < top_bf_table; i++)
+    for (i = 0; i < builtin_function_count(); i++)
 	if (!strcasecmp(name, bf_table[i].name))
 	    return i;
 
@@ -204,12 +228,12 @@ call_bi_func(unsigned n, Var arglist, Byte func_pc,
 {
     struct bft_entry *f;
 
-    if (n >= top_bf_table) {
-	errlog("CALL_BI_FUNC: Unknown function number: %d\n", n);
+    if (n >= builtin_function_count()) {
+	errlog("CALL_BI_FUNC: Unknown function number: %u\n", n);
 	free_var(arglist);
 	return no_var_pack();
     }
-    f = bf_table + n;
+    f = &bf_table[n];
 
     static Stream *error_msg = nullptr;
     if (error_msg == nullptr)
@@ -287,10 +311,10 @@ call_bi_func(unsigned n, Var arglist, Byte func_pc,
 }
 
 void
-write_bi_func_data(void *vdata, Byte f_id)
+write_bi_func_data(void *vdata, unsigned f_id)
 {
-    if (f_id >= top_bf_table)
-	errlog("WRITE_BI_FUNC_DATA: Unknown function number: %d\n", f_id);
+    if (f_id >= builtin_function_count())
+	errlog("WRITE_BI_FUNC_DATA: Unknown function number: %u\n", f_id);
     else if (bf_table[f_id].write)
         (*(bf_table[f_id].write)) (vdata);
 }
@@ -304,12 +328,12 @@ pc_for_bi_func_data(void)
 }
 
 int
-read_bi_func_data(Byte f_id, void **bi_func_state, Byte * bi_func_pc)
+read_bi_func_data(unsigned f_id, void **bi_func_state, Byte * bi_func_pc)
 {
     pc_for_bi_func_data_being_read = bi_func_pc;
 
-    if (f_id >= top_bf_table) {
-	errlog("READ_BI_FUNC_DATA: Unknown function number: %d\n", f_id);
+    if (f_id >= builtin_function_count()) {
+	errlog("READ_BI_FUNC_DATA: Unknown function number: %u\n", f_id);
 	*bi_func_state = nullptr;
 	return 0;
     } else if (bf_table[f_id].read) {
@@ -460,13 +484,11 @@ make_float_pack(double v)
 
 
 static Var
-function_description(int i)
+function_description(unsigned i)
 {
-    struct bft_entry entry;
+    const struct bft_entry &entry = bf_table[i];
     Var v, vv;
     int j, nargs;
-
-    entry = bf_table[i];
     v = new_list(4);
     v.v.list[1].type = TYPE_STR;
     v.v.list[1].v.str = str_ref(entry.name);
@@ -499,8 +521,8 @@ bf_function_info(Var arglist, Byte next, void *vdata, Objid progr)
 	}
 	r = function_description(i);
     } else {
-	r = new_list(top_bf_table);
-	for (i = 0; i < top_bf_table; i++)
+	r = new_list(builtin_function_count());
+	for (i = 0; i < builtin_function_count(); i++)
 	    r.v.list[i + 1] = function_description(i);
     }
 
@@ -513,11 +535,11 @@ load_server_protect_function_flags(void)
 {
     unsigned int i;
 
-    for (i = 0; i < top_bf_table; i++) {
+    for (i = 0; i < builtin_function_count(); i++) {
 	bf_table[i]._protected
 	    = server_flag_option(bf_table[i].protect_str, 0);
     }
-    oklog("CACHE: Loaded protect cache for %d builtin functions\n", i);
+    oklog("CACHE: Loaded protect cache for %u builtin functions\n", i);
 }
 
 Num _server_int_option_cache[SVO__CACHE_SIZE];

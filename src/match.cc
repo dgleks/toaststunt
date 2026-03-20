@@ -27,6 +27,7 @@
 
 #include "config.h"
 #include "db.h"
+#include "functions.h"
 #include "list.h"
 #include "match.h"
 #include "server.h"
@@ -143,6 +144,21 @@ split_words(const char *text)
     }
 
     return result;
+}
+
+static Var
+join_words(Var words)
+{
+    std::string result;
+    int count = listlength(words);
+
+    for (int i = 1; i <= count; i++) {
+        if (i > 1)
+            result += ' ';
+        result += words.v.list[i].v.str;
+    }
+
+    return str_dup_to_var(result.c_str());
 }
 
 static Var
@@ -348,6 +364,35 @@ parse_ordinal_token(const char *word)
     }
 
     return std::make_pair(0, std::string(word));
+}
+
+static package
+bf_parse_ordinal(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    Var tokens = split_words(arglist.v.list[1].v.str);
+    Var result = new_list(2);
+    int ordinal = 0;
+
+    if (listlength(tokens) >= 1) {
+        std::pair<int, std::string> parsed = parse_ordinal_token(tokens.v.list[1].v.str);
+
+        ordinal = parsed.first;
+        if (ordinal > 0) {
+            if (parsed.second.empty()) {
+                tokens = listdelete(tokens, 1);
+            } else {
+                free_var(tokens.v.list[1]);
+                tokens.v.list[1] = str_dup_to_var(parsed.second.c_str());
+            }
+        }
+    }
+
+    result.v.list[1] = Var::new_int(ordinal);
+    result.v.list[2] = join_words(tokens);
+
+    free_var(tokens);
+    free_var(arglist);
+    return make_var_pack(result);
 }
 
 static Var
@@ -631,4 +676,10 @@ complex_match(const char *subject, Var *targets)
     }
 
     return full_matches.empty() ? part_matches : full_matches;
+}
+
+void
+register_match(void)
+{
+    register_function("parse_ordinal", 1, 1, bf_parse_ordinal, TYPE_STR);
 }

@@ -1309,6 +1309,23 @@ bf_owned_objects(Var arglist, Byte next, void *vdata, Objid progr)
     return make_var_pack(ret);
 }
 
+static package
+bf_all_contents(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    Var obj = var_ref(arglist.v.list[1]);
+
+    free_var(arglist);
+
+    if (!is_valid(obj)) {
+        free_var(obj);
+        return make_error_pack(E_INVIND);
+    }
+
+    Var result = db_all_contents(obj, false);
+    free_var(obj);
+    return make_var_pack(result);
+}
+
 Var nothing;        /* useful constant */
 Var clear;          /* useful constant */
 Var none;           /* useful constant */
@@ -1360,6 +1377,7 @@ register_objects(void)
     register_function("recycled_objects", 0, 0, bf_recycled_objects);
     register_function("next_recycled_object", 0, 1, bf_next_recycled_object, TYPE_OBJ);
     register_function("owned_objects", 1, 1, bf_owned_objects, TYPE_OBJ);
+    register_function("all_contents", 1, 1, bf_all_contents, TYPE_OBJ);
 #ifndef NDEBUG
     register_function("anon", 0, 2, bf_anon, TYPE_LIST, TYPE_ANY);
 #endif

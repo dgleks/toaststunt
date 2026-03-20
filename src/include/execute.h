@@ -41,7 +41,7 @@ typedef struct {
 				   next == 1, 2, 3, ... means the returned value should be
 				   fed to the bi_func (as specified in bi_func_id) 
 				   together with the next code. */
-    Byte bi_func_id;
+    unsigned bi_func_id;
     void *bi_func_data;
     Var temp;			/* VM's temp register */
 

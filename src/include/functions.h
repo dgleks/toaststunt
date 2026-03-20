@@ -75,15 +75,16 @@ typedef package(*bf_type) (Var, Byte, void *, Objid);
 typedef void (*bf_write_type) (void *vdata);
 typedef void *(*bf_read_type) (void);
 
-#define MAX_FUNC         256
+#define MAX_FUNC         65535
 #define FUNC_NOT_FOUND   MAX_FUNC
-/* valid function numbers are 0 - 255, or a total of 256 of them.
-   function number 256 is reserved for func_not_found signal.
-   hence valid function numbers will fit in one byte but the 
-   func_not_found signal will not */
+/* valid function numbers are 0 - 65534.  Function number 65535 is
+   reserved for the func_not_found signal.  The bytecode width used to
+   encode built-in ids is determined by the program's DB_Version. */
 
 extern const char *name_func_by_num(unsigned);
 extern unsigned number_func_by_name(const char *);
+extern unsigned bi_func_id_bytes(DB_Version);
+extern unsigned max_encoded_bi_func_id(DB_Version);
 
 extern unsigned register_function(const char *, int, int, bf_type,...);
 extern unsigned register_function_with_read_write(const char *, int, int,
@@ -93,8 +94,8 @@ extern unsigned register_function_with_read_write(const char *, int, int,
 extern package call_bi_func(unsigned, Var, Byte, Objid, void *);
 /* will free or use Var arglist */
 
-extern void write_bi_func_data(void *vdata, Byte f_id);
-extern int read_bi_func_data(Byte f_id, void **bi_func_state,
+extern void write_bi_func_data(void *vdata, unsigned f_id);
+extern int read_bi_func_data(unsigned f_id, void **bi_func_state,
 			     Byte * bi_func_pc);
 extern Byte *pc_for_bi_func_data(void);
 

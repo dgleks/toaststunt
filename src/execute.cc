@@ -2226,7 +2226,7 @@ else if (obj.type == TYPE_##t1) {           \
                 unsigned func_id;
                 Var args;
 
-                func_id = READ_BYTES(bv, 1);    /* 1 == numbytes of func_id */
+                func_id = READ_BYTES(bv, bi_func_id_bytes(RUN_ACTIV.prog->version));
                 args = POP();   /* should be list */
                 if (args.type != TYPE_LIST) {
                     free_var(args);
@@ -3959,13 +3959,15 @@ check_pc_validity(Program * prog, int which_vector, unsigned pc)
     Bytecodes *bc = (which_vector == -1
                      ? &prog->main_vector
                      : &prog->fork_vectors[which_vector]);
+    const unsigned bi_func_bytes = bi_func_id_bytes(prog->version);
 
     /* Current insn must be call to verb or built-in function like eval(),
      * move(), pass(), or suspend().
      */
     return (pc < bc->size
-            && (bc->vector[pc - 1] == OP_CALL_VERB
-                || bc->vector[pc - 2] == OP_BI_FUNC_CALL));
+            && ((pc >= 1 && bc->vector[pc - 1] == OP_CALL_VERB)
+                || (pc >= 1 + bi_func_bytes
+                    && bc->vector[pc - 1 - bi_func_bytes] == OP_BI_FUNC_CALL)));
 }
 
 int

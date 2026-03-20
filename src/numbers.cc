@@ -22,6 +22,9 @@
 #include <random>
 #include <algorithm>
 #include <functional>
+#include <iomanip>
+#include <limits>
+#include <sstream>
 #ifdef __MACH__
 #include <mach/clock.h>     // Millisecond time for macOS
 #include <mach/mach.h>
@@ -678,6 +681,50 @@ bf_ctime(Var arglist, Byte next, void *vdata, Objid progr)
     return make_var_pack(r);
 }
 
+static package
+bf_format_time(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    const long int year_seconds = 31536000;
+    const Num max_year = std::numeric_limits<int>::max() * year_seconds;
+    const Num min_year = -max_year;
+    int nargs = arglist.v.list[0].v.num;
+    const char *fmt = nargs >= 1 ? arglist.v.list[1].v.str : "%c %Z";
+    Num clamped = nargs >= 2 ? std::max(min_year, std::min(arglist.v.list[2].v.num, max_year))
+                             : (Num) time(nullptr);
+    std::time_t ts = (std::time_t) clamped;
+    std::tm *tm = localtime(&ts);
+
+    free_var(arglist);
+
+    if (tm == nullptr)
+        return make_error_pack(E_INVARG);
+
+    std::ostringstream out;
+    out << std::put_time(tm, fmt);
+    return make_var_pack(str_dup_to_var(out.str().c_str()));
+}
+
+static package
+bf_parse_time(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    int nargs = arglist.v.list[0].v.num;
+    const char *input = arglist.v.list[1].v.str;
+    const char *fmt = nargs >= 2 ? arglist.v.list[2].v.str : "%c %Z";
+    int is_dst = nargs >= 3 ? arglist.v.list[3].v.num : -1;
+    std::tm tm = {};
+    std::istringstream in(input);
+
+    tm.tm_isdst = is_dst;
+    in >> std::get_time(&tm, fmt);
+
+    free_var(arglist);
+
+    if (in.fail())
+        return make_error_pack(E_INVARG);
+
+    return make_var_pack(Var::new_int((Num) mktime(&tm)));
+}
+
 #ifdef __FreeBSD__
 #define CLOCK_MONOTONIC_RAW CLOCK_MONOTONIC
 #endif
@@ -943,6 +990,8 @@ register_numbers(void)
     register_function("time", 0, 0, bf_time);
     register_function("ctime", 0, 1, bf_ctime, TYPE_INT);
     register_function("ftime", 0, 1, bf_ftime, TYPE_INT);
+    register_function("format_time", 0, 2, bf_format_time, TYPE_STR, TYPE_INT);
+    register_function("parse_time", 1, 3, bf_parse_time, TYPE_STR, TYPE_STR, TYPE_INT);
     register_function("floatstr", 2, 3, bf_floatstr,
                       TYPE_FLOAT, TYPE_INT, TYPE_ANY);
 
