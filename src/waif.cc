@@ -34,9 +34,11 @@
 #include "log.h"        // errlog
 #include "map.h"
 #include <unordered_map>
+#include <unordered_set>
 
 static unsigned long waif_count = 0;
 static std::unordered_map<Objid, unsigned int> waif_class_count;
+static std::unordered_set<Waif *> waif_instances;
 std::unordered_map<Waif *, bool> destroyed_waifs;
 
 #define PROP_MAPPED(Mmap, Mbit) ((Mmap)[(Mbit) / 32] & (1 << ((Mbit) % 32)))
@@ -288,6 +290,7 @@ new_waif(Objid _class, Objid owner)
     for (i = 0; i < WAIF_MAPSZ; ++i)
         res.v.waif->map[i] = 0;
     res.v.waif->propvals = alloc_waif_propvals(res.v.waif, 1);
+    waif_instances.insert(res.v.waif);
     ++waif_count;
     waif_class_count[_class]++;
 
@@ -579,6 +582,7 @@ free_waif(Waif *waif)
 {
     int i, cnt;
 
+    waif_instances.erase(waif);
     waif_class_count[waif->_class]--;
     if (waif_class_count[waif->_class] <= 0)
         waif_class_count.erase(waif->_class);
@@ -635,11 +639,53 @@ bf_waif_stats(Var arglist, Byte next, void *vdata, Objid progr)
     return make_var_pack(r);
 }
 
+static package
+bf_waifs(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    int nargs = arglist.v.list[0].v.num;
+    Objid _class = NOTHING;
+    Var ret = new_list(0);
+
+    if (!is_wizard(progr)) {
+        free_var(arglist);
+        return make_error_pack(E_PERM);
+    }
+
+    if (nargs > 0) {
+        if (arglist.v.list[1].type != TYPE_OBJ) {
+            free_var(arglist);
+            return make_error_pack(E_TYPE);
+        } else if (!is_valid(arglist.v.list[1])) {
+            free_var(arglist);
+            return make_error_pack(E_INVARG);
+        }
+
+        _class = arglist.v.list[1].v.obj;
+    }
+
+    for (auto *waif : waif_instances) {
+        if (destroyed_waifs.count(waif) > 0)
+            continue;
+        if (_class != NOTHING && waif->_class != _class)
+            continue;
+
+        Var value;
+        value.type = TYPE_WAIF;
+        value.v.waif = waif;
+        addref(waif);
+        ret = listappend(ret, value);
+    }
+
+    free_var(arglist);
+    return make_var_pack(ret);
+}
+
 void
 register_waif()
 {
     register_function("new_waif", 0, 0, bf_new_waif);
     register_function("waif_stats", 0, 0, bf_waif_stats);
+    register_function("waifs", 0, 1, bf_waifs, TYPE_OBJ);
 }
 
 /* Waif property permissions are derived from the class object's property
@@ -995,6 +1041,7 @@ read_waif()
      */
     res.type = TYPE_WAIF;
     res.v.waif = (Waif *) mymalloc(sizeof(Waif), M_WAIF);
+    waif_instances.insert(res.v.waif);
     saved_waifs[waif_count++] = w = res.v.waif;
     res.v.waif->propdefs = nullptr;
     res.v.waif->_class = dbio_read_objid();

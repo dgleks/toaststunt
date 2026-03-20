@@ -99,6 +99,8 @@ extern void db_shutdown(void);
 
 /**** objects ****/
 extern void db_clear_ancestor_cache();
+extern Var db_all_anonymous_objects(void);
+extern Var db_anonymous_children(Objid parent);
 #ifndef NDEBUG
 extern Var db_anon_debug(Var options, Var arguments);
 #endif

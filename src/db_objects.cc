@@ -991,6 +991,41 @@ db_next_child(Objid oid, Var *ret)
     return 0;
 }
 
+Var
+db_anonymous_children(Objid parent)
+{
+    Var ret = new_list(0);
+    auto it = anonymous_objects.find(parent);
+
+    if (it == anonymous_objects.end())
+        return ret;
+
+    for (const auto &child : it->second) {
+        Var anon = Var::new_anon(child);
+        ret = listappend(ret, var_ref(anon));
+    }
+
+    return ret;
+}
+
+Var
+db_all_anonymous_objects(void)
+{
+    Var ret = new_list(0);
+    std::unordered_set<Object *> seen;
+
+    for (const auto &entry : anonymous_objects) {
+        for (const auto &child : entry.second) {
+            if (seen.insert(child).second) {
+                Var anon = Var::new_anon(child);
+                ret = listappend(ret, var_ref(anon));
+            }
+        }
+    }
+
+    return ret;
+}
+
 static int
 check_for_duplicates(Var list)
 {

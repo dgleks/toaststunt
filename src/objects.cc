@@ -1326,6 +1326,35 @@ bf_all_contents(Var arglist, Byte next, void *vdata, Objid progr)
     return make_var_pack(result);
 }
 
+static package
+bf_anons(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    int nargs = arglist.v.list[0].v.num;
+    Objid parent = NOTHING;
+
+    if (!is_wizard(progr)) {
+        free_var(arglist);
+        return make_error_pack(E_PERM);
+    }
+
+    if (nargs > 0) {
+        if (arglist.v.list[1].type != TYPE_OBJ) {
+            free_var(arglist);
+            return make_error_pack(E_TYPE);
+        } else if (!valid(arglist.v.list[1].v.obj)) {
+            free_var(arglist);
+            return make_error_pack(E_INVARG);
+        }
+
+        parent = arglist.v.list[1].v.obj;
+    }
+
+    free_var(arglist);
+
+    return make_var_pack(parent == NOTHING ? db_all_anonymous_objects()
+                                           : db_anonymous_children(parent));
+}
+
 Var nothing;        /* useful constant */
 Var clear;          /* useful constant */
 Var none;           /* useful constant */
@@ -1378,6 +1407,7 @@ register_objects(void)
     register_function("next_recycled_object", 0, 1, bf_next_recycled_object, TYPE_OBJ);
     register_function("owned_objects", 1, 1, bf_owned_objects, TYPE_OBJ);
     register_function("all_contents", 1, 1, bf_all_contents, TYPE_OBJ);
+    register_function("anons", 0, 1, bf_anons, TYPE_OBJ);
 #ifndef NDEBUG
     register_function("anon", 0, 2, bf_anon, TYPE_LIST, TYPE_ANY);
 #endif
