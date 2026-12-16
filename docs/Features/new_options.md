@@ -1,6 +1,5 @@
 - Options.h configuration:
     - LOG_CODE_CHANGES (causes .program and set_verb_code to add a line to the server log indicating the object, verb, and programmer)
-    - OWNERSHIP_QUOTA (disable the server's builtin quota management)
     - USE_ANCESTOR_CACHE (enable a cache of an object's ancestors to speed up property lookups)
     - UNSAFE_FIO (skip character by character line verification, trading off potential safety for speed)
     - LOG_EVALS (add an entry to the server log any time eval is called)

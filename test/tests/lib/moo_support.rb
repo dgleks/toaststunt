@@ -528,16 +528,6 @@ module MooSupport
     end
   end
 
-  def read_http(connection = nil, type = nil)
-    if (connection && type)
-      simplify command %Q|; return read_http(#{value_ref(connection)}, #{value_ref(type)});|
-    elsif (connection)
-      simplify command %Q|; return read_http(#{value_ref(connection)});|
-    else
-      simplify command %Q|; return read_http();|
-    end
-  end
-
   def set_connection_option(connection, option, value)
     simplify command %Q|; return set_connection_option(#{value_ref(connection)}, #{value_ref(option)}, #{value_ref(value)});|
   end
@@ -625,10 +615,6 @@ module MooSupport
   end
 
   ## FileIO Operations
-
-  def file_version
-    simplify command %|; return file_version();|
-  end
 
   def file_open(pathname, mode)
     simplify command %|; return file_open(#{value_ref(pathname)}, #{value_ref(mode)});|

@@ -25,5 +25,3 @@
     - owned_objects (returns all valid objects owned by an object)
     - connection_name_lookup (perform a DNS name lookup)
     - connection_info (show detailed information about a particular connection)
-    - parse_ansi (parses color tags into their ANSI equivalents)
-    - remove_ansi (strips ANSI tags from strings)
