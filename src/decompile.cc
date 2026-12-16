@@ -296,6 +296,9 @@ finish_while:
                 push_expr((Expr *)HOT_OP(e));
                 break;
             case OP_G_PUSH:
+#ifdef BYTECODE_REDUCE_REF
+            case OP_G_PUSH_CLEAR:
+#endif              /* BYTECODE_REDUCE_REF */
                 e = alloc_expr(EXPR_ID);
                 e->e.id = READ_ID();
                 push_expr((Expr *)HOT_OP(e));
@@ -449,7 +452,7 @@ finish_indexed_assignment:
             asgn_hot = 0;
             while (*ptr != OP_PUSH_TEMP) {
                 if (ptr == hot_byte)    /* it's our assignment expression */
-                    hot_node = expr_stack[top_expr_stack];
+                    hot_node = expr_stack[top_expr_stack - 1];
                 ptr++;
             }
             ptr++;
@@ -650,7 +653,10 @@ finish_indexed_assignment:
                             panic_moo("Not a codes expression in DECOMPILE!");
                         dealloc_node(codes);
                         DECOMPILE(bc, ptr, end, nullptr, nullptr);
-                        is_hot = (is_hot || ptr++ == hot_byte);
+                        /* Skip the OP_EXTENDED byte unconditionally: is_hot is
+                         * already set when the task stopped on the CATCH. */
+                        is_hot = (is_hot || ptr == hot_byte);
+                        ptr++;
                         if (*ptr++ != EOP_END_CATCH)
                             panic_moo("Missing END_CATCH in DECOMPILE!");
                         done = READ_LABEL();
@@ -795,8 +801,12 @@ finish_indexed_assignment:
                         else
                             s->s.exit = -1;
                         READ_STACK();
-                        if (READ_LABEL() < ptr - bc.vector)
-                            s->kind = STMT_CONTINUE;
+                        {
+                            unsigned label = READ_LABEL();
+
+                            if (label < ptr - bc.vector)
+                                s->kind = STMT_CONTINUE;
+                        }
                         ADD_STMT((Stmt *)HOT_OP(s));
                         break;
 

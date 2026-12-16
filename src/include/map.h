@@ -27,11 +27,20 @@
   policies, either expressed or implied, of Todd Sundsted.
  *****************************************************************************/
 
+#include <vector>
+
 #include "structures.h"
 
 extern Var new_map(void);
 extern void destroy_map(Var map);
 extern Var map_dup(Var map);
+
+/* Whether `key' may be stored in a map.  `none' and `clear' are used
+ * as boundary markers by the map code, and collections (other than
+ * anonymous objects) cannot be compared.  mapinsert() panics on any
+ * other key, so callers acting on user input must check this first.
+ */
+extern bool is_valid_map_key(Var key);
 
 extern Var mapinsert(Var map, Var key, Var value);
 extern const rbnode *maplookup(Var map, Var key, Var *value, int case_matters);
@@ -41,7 +50,8 @@ extern int mapequal(Var lhs, Var rhs, int case_matters);
 extern Num maplength(Var map);
 extern int mapempty(Var map);
 
-extern int map_sizeof(rbtree *tree);
+extern int map_sizeof(rbtree *tree, int depth);
+extern int map_shallow_bytes(rbtree *tree, std::vector<Var> &kids);
 
 extern int mapfirst(Var map, var_pair *pair);
 extern int maplast(Var map, var_pair *pair);

@@ -242,8 +242,6 @@ refers_to(Var target, Var key, bool waif_self_check)
 
     switch ((int) target.type) {
         case TYPE_LIST:
-            if (target.v.list == key.v.list)
-                return 1;
             for (i = 1; i <= target.v.list[0].v.num; ++i)
                 if (refers_to(target.v.list[i], key, true))
                     return 1;
@@ -257,16 +255,11 @@ refers_to(Var target, Var key, bool waif_self_check)
                 if (refers_to(*p++, key, true))
                     return 1;
             return 0;
-        case TYPE_FLOAT:
-            return target.v.fnum == key.v.fnum;
-        case TYPE_STR:
-            return target.v.str == key.v.str;
         case TYPE_MAP:
             return mapforeach(target, map_refers_to, &key);
-
-
+        default:
+            return 0;
     }
-    return 0;
 }
 
 Var
@@ -875,7 +868,7 @@ waif_put_prop(Waif *w, const char *name, Var val, Objid progr)
 /* Called from value_bytes()
  */
 int
-waif_bytes(Waif *w)
+waif_bytes(Waif *w, int depth)
 {
     int len;
     int cnt;
@@ -889,7 +882,23 @@ waif_bytes(Waif *w)
     len = sizeof(Waif);
     cnt = count_waif_propvals(w);
     while (cnt--)
-        len += value_bytes(w->propvals[cnt]);
+        len += value_bytes_depth(w->propvals[cnt], depth + 1);
+    return len;
+}
+
+/* Called from value_bytes_deep(): size of the waif itself, with its property
+ * values appended to `kids'.
+ */
+int
+waif_shallow_bytes(Waif *w, std::vector<Var> &kids)
+{
+    int len = sizeof(Waif);
+    int cnt;
+
+    update_waif_propdefs(w);
+    cnt = count_waif_propvals(w);
+    while (cnt--)
+        kids.push_back(w->propvals[cnt]);
     return len;
 }
 

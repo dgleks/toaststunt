@@ -646,7 +646,7 @@ map_dup(Var map)
 
 /* called from utils.c */
 int
-map_sizeof(rbtree *tree)
+map_sizeof(rbtree *tree, int depth)
 {
 #ifdef MEMO_SIZE
     var_metadata *metadata = ((var_metadata*)tree) - 1;
@@ -663,8 +663,8 @@ map_sizeof(rbtree *tree)
     size = sizeof(rbtree);
     for (pnode = rbtfirst(&trav, tree); pnode; pnode = rbtnext(&trav)) {
         size += sizeof(rbnode) - 2 * sizeof(Var);
-        size += value_bytes(pnode->key);
-        size += value_bytes(pnode->value);
+        size += value_bytes_depth(pnode->key, depth + 1);
+        size += value_bytes_depth(pnode->value, depth + 1);
     }
 
 #ifdef MEMO_SIZE
@@ -672,6 +672,31 @@ map_sizeof(rbtree *tree)
 #endif
 
     return size;
+}
+
+/* called from value_bytes_deep(): size of the map itself, with its keys and
+ * values appended to `kids' */
+int
+map_shallow_bytes(rbtree *tree, std::vector<Var> &kids)
+{
+    rbtrav trav;
+    const rbnode *pnode;
+    int size = sizeof(rbtree);
+
+    for (pnode = rbtfirst(&trav, tree); pnode; pnode = rbtnext(&trav)) {
+        size += sizeof(rbnode) - 2 * sizeof(Var);
+        kids.push_back(pnode->key);
+        kids.push_back(pnode->value);
+    }
+
+    return size;
+}
+
+bool
+is_valid_map_key(Var key)
+{
+    return key.type != TYPE_NONE && key.type != TYPE_CLEAR
+           && (!key.is_collection() || key.type == TYPE_ANON);
 }
 
 Var
@@ -682,8 +707,7 @@ mapinsert(Var map, Var key, Var value)
      * boundary conditions in the looping logic), and keys that are
      * collections (for which `compare' does not currently work).
      */
-    if (key.type == TYPE_NONE || key.type == TYPE_CLEAR
-            || (key.is_collection() && TYPE_ANON != key.type))
+    if (!is_valid_map_key(key))
         panic_moo("MAPINSERT: invalid key");
 
     Var _new = map;
@@ -1021,7 +1045,7 @@ bf_mapdelete(Var arglist, Byte next, void *vdata, Objid progr)
         int count = key_arg.v.list[0].v.num;
         for (int i = 1; i <= count; i++) {
             Var key = key_arg.v.list[i];
-            if (key.is_collection()) {
+            if (key.is_collection() && TYPE_ANON != key.type) {
                 free_var(r);
                 free_var(arglist);
                 return make_error_pack(E_TYPE);
@@ -1036,15 +1060,17 @@ bf_mapdelete(Var arglist, Byte next, void *vdata, Objid progr)
                 stream_add_string(s, " not found in map");
                 const char *msg = str_dup(stream_contents(s));
                 free_stream(s);
-                
+
+                /* `key' belongs to arglist; take our own reference before freeing it. */
+                Var value = var_ref(key);
                 free_var(r);
                 free_var(arglist);
-                return make_raise_pack(E_RANGE, msg, var_dup(key));
+                return make_raise_pack(E_RANGE, msg, value);
             }
         }
     } else {
         /* Delete single key */
-        if (key_arg.is_collection()) {
+        if (key_arg.is_collection() && TYPE_ANON != key_arg.type) {
             free_var(r);
             free_var(arglist);
             return make_error_pack(E_TYPE);
@@ -1122,7 +1148,7 @@ static package
 bf_maphaskey(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Var key = arglist.v.list[2];
-    if (key.is_collection()) {
+    if (key.is_collection() && TYPE_ANON != key.type) {
         free_var(arglist);
         return make_error_pack(E_TYPE);
     }
@@ -1144,5 +1170,5 @@ register_map(void)
     register_function("mapdelete", 2, 2, bf_mapdelete, TYPE_MAP, TYPE_ANY);
     register_function("mapkeys", 1, 1, bf_mapkeys, TYPE_MAP);
     register_function("mapvalues", 1, -1, bf_mapvalues, TYPE_MAP);
-    register_function("maphaskey", 2, 3, bf_maphaskey, TYPE_MAP, TYPE_ANY, TYPE_INT);
+    register_function("maphaskey", 2, 3, bf_maphaskey, TYPE_MAP, TYPE_ANY, TYPE_FLAG);
 }

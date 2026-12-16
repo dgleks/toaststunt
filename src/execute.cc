@@ -974,7 +974,9 @@ next_opcode:
         error_bv = bv;
         op = (Opcode)(*bv++);
 
-        if (COUNT_TICK(op)) {
+        /* Extended opcodes must enforce the same limits as ordinary ones. */
+        if (COUNT_TICK(op)
+                || (op == OP_EXTENDED && COUNT_EOP_TICK(*bv))) {
             if (--ticks_remaining <= 0) {
                 STORE_STATE_VARIABLES();
                 abort_task(ABORT_TICKS);
@@ -1098,7 +1100,13 @@ do_test:
                 key = POP(); /* any except list or map */
                 value = POP(); /* any */
                 map = POP(); /* should be map */
-                if (map.type != TYPE_MAP || (key.is_collection() && TYPE_ANON != key.type)) {
+                if (map.type == TYPE_MAP && key.is_none()) {
+                    /* `^' or `$' on an empty map */
+                    free_var(key);
+                    free_var(value);
+                    free_var(map);
+                    PUSH_ERROR(E_RANGE);
+                } else if (map.type != TYPE_MAP || !is_valid_map_key(key)) {
                     free_var(key);
                     free_var(value);
                     free_var(map);
@@ -1217,13 +1225,14 @@ do_test:
                             list.type != TYPE_MAP)
                             || ((list.type == TYPE_LIST || list.type == TYPE_STR) &&
                                 index.type != TYPE_INT)
-                            || (list.type == TYPE_MAP && (index.is_collection() && TYPE_ANON != index.type))
+                            || (list.type == TYPE_MAP && !index.is_none() && !is_valid_map_key(index))
                             || (list.type == TYPE_STR && value.type != TYPE_STR)) {
                         free_var(value);
                         free_var(index);
                         free_var(list);
                         PUSH_ERROR(E_TYPE);
-                    } else if ((list.type == TYPE_LIST
+                    } else if ((list.type == TYPE_MAP && index.is_none())   /* `^' or `$' on an empty map */
+                               || (list.type == TYPE_LIST
                                 && (index.v.num < 1 || index.v.num > list.v.list[0].v.num /* size */))
                                || (list.type == TYPE_STR
                                    && (index.v.num < 1 || index.v.num > (int) memo_strlen(list.v.str)))) {
@@ -1494,6 +1503,12 @@ finish_comparison:
                         ans = listconcat(var_ref(lhs), var_ref(rhs));
                     } else {
                         ans = listappend(var_ref(lhs), var_ref(rhs));
+                    }
+
+                    if (value_bytes(ans) > server_int_option_cached(SVO_MAX_LIST_VALUE_BYTES)) {
+                        free_var(ans);
+                        ans.type = TYPE_ERR;
+                        ans.v.err = E_QUOTA;
                     }
                 } else {
                     ans.type = TYPE_ERR;
@@ -1817,9 +1832,11 @@ finish_comparison:
                         free_var(base);
                         PUSH_ERROR(E_RANGE);
                     } else {
+                        int f = from.v.num <= to.v.num ? (int)from.v.num : 1;
+                        int t = from.v.num <= to.v.num ? (int)to.v.num : 0;
                         PUSH((base.type == TYPE_STR
-                              ? substr(base, from.v.num, to.v.num)
-                              : sublist(base, from.v.num, to.v.num)));
+                              ? substr(base, f, t)
+                              : sublist(base, f, t)));
                         /* base freed by substr/sublist */
                         free_var(from);
                         free_var(to);
@@ -1852,6 +1869,23 @@ finish_comparison:
             }
             break;
 
+#ifdef BYTECODE_REDUCE_REF
+            case OP_G_PUSH_CLEAR:
+            {
+                int var_pos = READ_BYTES(bv, bc.numbytes_var_name);
+                Var *vp = &RUN_ACTIV.rt_env[var_pos];
+                if (vp->type == TYPE_NONE) {
+                    Var not_found = str_ref_to_var(*(&RUN_ACTIV.prog->var_names[var_pos]));
+                    var_ref(nothing);
+                    PUSH_X_NOT_FOUND(E_VARNF, not_found, nothing);
+                } else {
+                    PUSH(*vp);
+                    vp->type = TYPE_NONE;
+                }
+            }
+            break;
+#endif              /* BYTECODE_REDUCE_REF */
+
             case OP_GET_PROP:
             {
                 Var propname, obj, prop;
@@ -1862,13 +1896,12 @@ finish_comparison:
                     enum error err;
 
                     err = waif_get_prop(obj.v.waif, propname.v.str, &prop, RUN_ACTIV.progr);
-                    free_var(obj);
                     if (err == E_PROPNF) {
-                        var_ref(propname);
-                        var_ref(obj);
+                        /* Takes over our references to propname and obj. */
                         PUSH_X_NOT_FOUND(E_PROPNF, propname, obj);
                     }
                     else {
+                        free_var(obj);
                         free_var(propname);
                         if (err == E_NONE)
                             PUSH(prop);
@@ -1967,16 +2000,17 @@ finish_comparison:
                     enum error err;
 
                     err = waif_put_prop(obj.v.waif, propname.v.str, rhs, RUN_ACTIV.progr);
-                    free_var(obj);
                     if (err == E_NONE) {
+                        free_var(obj);
                         free_var(propname);
                         PUSH(rhs);
                     } else {
                         free_var(rhs);
                         if (err == E_PROPNF) {
-                            var_ref(obj);
+                            /* Takes over our references to propname and obj. */
                             PUSH_X_NOT_FOUND(E_PROPNF, propname, obj);
                         } else {
+                            free_var(obj);
                             free_var(propname);
                             PUSH_ERROR(err);
                         }
@@ -2096,6 +2130,7 @@ finish_comparison:
                     var_type time_type = time.type;
                     free_var(time);
                     RAISE_TYPE_MISMATCH(2, time_type, TYPE_INT, TYPE_FLOAT);
+                    break;
                 }
                 when = time.type == TYPE_INT ? time.v.num : time.v.fnum;
                 free_var(time);
@@ -2284,8 +2319,6 @@ else if (obj.type == TYPE_##t1) {           \
             {
                 enum Extended_Opcode eop = (Extended_Opcode)(*bv);
                 bv++;
-                if (COUNT_EOP_TICK(eop))
-                    ticks_remaining--;
                 switch (eop) {
                     case EOP_RANGESET:
                     {
@@ -2360,7 +2393,10 @@ else if (obj.type == TYPE_##t1) {           \
                                 free_var(value);
                                 PUSH_ERROR(E_RANGE);
                             } else {
-                                res = listrangeset(base, from.v.num, to.v.num, value);
+                                Num len = base.v.list[0].v.num;
+                                Num f = from.v.num < 1 ? 1 : from.v.num;
+                                Num t = to.v.num > len ? len : to.v.num;
+                                res = listrangeset(base, (int)f, (int)t, value);
                                 if (value_bytes(res) <= server_int_option_cached(SVO_MAX_LIST_VALUE_BYTES))
                                     PUSH(res);
                                 else {
@@ -2377,7 +2413,10 @@ else if (obj.type == TYPE_##t1) {           \
                                 free_var(value);
                                 PUSH_ERROR(E_RANGE);
                             } else {
-                                res = strrangeset(base, from.v.num, to.v.num, value);
+                                Num len = memo_strlen(base.v.str);
+                                Num f = from.v.num < 1 ? 1 : from.v.num;
+                                Num t = to.v.num > len ? len : to.v.num;
+                                res = strrangeset(base, (int)f, (int)t, value);
                                 if (memo_strlen(res.v.str) <= server_int_option_cached(SVO_MAX_STRING_CONCAT))
                                     PUSH(res);
                                 else {

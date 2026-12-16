@@ -1605,7 +1605,8 @@ write_forked_task(forked_task ft)
     unsigned lineno = find_line_number(ft.program, ft.f_index, 0);
 
     /* saving rounds to the nearest second.  restart is slow anyway */
-    dbio_printf("0 %d %d %d\n", lineno, ROUND(&ft.start_tv), ft.id);
+    dbio_printf("0 %u %" PRIdN " %d\n", lineno,
+                (Num)ROUND(&ft.start_tv), ft.id);
     write_activ_as_pi(ft.a);
     write_rt_env(ft.program->var_names, ft.rt_env, ft.program->num_var_names);
     dbio_write_forked_program(ft.program, ft.f_index);
@@ -1615,7 +1616,8 @@ static void
 write_suspended_task(suspended_task st)
 {
     /* saving rounds down to the nearest second.  restart is slow anyway */
-    dbio_printf("%d %d ", ROUND(&st.start_tv), st.the_vm->task_id);
+    dbio_printf("%" PRIdN " %d ", (Num)ROUND(&st.start_tv),
+                st.the_vm->task_id);
     dbio_write_var(st.value);
     write_vm(st.the_vm);
 }
@@ -1731,7 +1733,8 @@ read_task_queue(void)
         return 0;
     }
     for (; count > 0; count--) {
-        int first_lineno, id, old_size, st;
+        int first_lineno, id, old_size;
+        Num st;
         char c;
         struct timeval start_tv;
         Program *program;
@@ -1739,7 +1742,7 @@ read_task_queue(void)
         const char **old_names;
         activation a;
 
-        if (dbio_scanf("%d %d %d %d%c",
+        if (dbio_scanf("%d %d %" SCNdN " %d%c",
                        &dummy, &first_lineno, &st, &id, &c) != 5
                 || c != '\n') {
             errlog("READ_TASK_QUEUE: Bad numbers, count = %d.\n", count);
@@ -1777,16 +1780,19 @@ read_task_queue(void)
     }
     for (; suspended_count > 0; suspended_count--) {
         task *t = (task *)mymalloc(sizeof(task), M_TASK);
-        int task_id, st;
+        int task_id;
+        Num st;
         char c;
 
         t->kind = TASK_SUSPENDED;
-        if (dbio_scanf("%d %d%c", &st, &task_id, &c) != 3) {
+        if (dbio_scanf("%" SCNdN " %d%c", &st, &task_id, &c) != 3) {
             errlog("READ_TASK_QUEUE: Bad suspended task header, count = %d\n",
                    suspended_count);
             return 0;
         }
-        t->t.suspended.start_tv.tv_sec = st;
+        /* Old 64-bit servers wrote an indefinite INTNUM_MAX timeout through
+         * a 32-bit %d conversion, producing -1 in the database. */
+        t->t.suspended.start_tv.tv_sec = st < 0 ? INTNUM_MAX : st;
         t->t.suspended.start_tv.tv_usec = 0;
         if (c == ' ')
             t->t.suspended.value = dbio_read_var();
@@ -1982,7 +1988,7 @@ bf_queue_info(Var arglist, Byte next, void *vdata, Objid progr)
             res = mapinsert(res, var_ref(queue_suspended), Var::new_bool(tq->input_suspended));
             res = mapinsert(res, var_ref(queue_usage), Var::new_int(tq->usage));
             res = mapinsert(res, var_ref(queue_num_bg_tasks), Var::new_int(tq->num_bg_tasks));
-            res = mapinsert(res, var_ref(queue_hold_input), Var::new_bool(tq->usage));
+            res = mapinsert(res, var_ref(queue_hold_input), Var::new_bool(tq->hold_input));
             res = mapinsert(res, var_ref(queue_disable_oob), Var::new_bool(tq->disable_oob));
             res = mapinsert(res, var_ref(queue_reading), Var::new_bool(tq->reading));
             res = mapinsert(res, var_ref(queue_vm), tq->reading ?
@@ -2195,7 +2201,7 @@ bf_queued_tasks(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Var tasks;
     int nargs = arglist.v.list[0].v.num;
-    bool include_variables = (nargs == 1 && is_true(arglist.v.list[1]));
+    bool include_variables = (nargs >= 1 && is_true(arglist.v.list[1]));
     bool return_count = (nargs == 2 && is_true(arglist.v.list[2]));
     bool show_all = is_wizard(progr);
     tqueue *tq;
@@ -2730,7 +2736,7 @@ void
 register_tasks(void)
 {
     register_function("task_id", 0, 0, bf_task_id);
-    register_function("queued_tasks", 0, 2, bf_queued_tasks, TYPE_INT, TYPE_INT);
+    register_function("queued_tasks", 0, 2, bf_queued_tasks, TYPE_FLAG, TYPE_FLAG);
 #ifdef SAVE_FINISHED_TASKS
     register_function("finished_tasks", 0, 0, bf_finished_tasks);
 #endif
@@ -2745,6 +2751,6 @@ register_tasks(void)
     register_function("set_task_local", 1, 1, bf_set_task_local, TYPE_ANY);
     register_function("task_local", 0, 0, bf_task_local);
     register_function("switch_player", 2, 3, bf_switch_player,
-                      TYPE_OBJ, TYPE_OBJ, TYPE_INT);
-    register_function("set_thread_mode", 0, 1, bf_set_thread_mode, TYPE_INT);
+                      TYPE_OBJ, TYPE_OBJ, TYPE_FLAG);
+    register_function("set_thread_mode", 0, 1, bf_set_thread_mode, TYPE_FLAG);
 }

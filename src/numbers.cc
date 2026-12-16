@@ -20,6 +20,11 @@
 #include <errno.h>
 #include <float.h>
 #include <random>
+#include <chrono>
+#include <limits>
+#include <cstdint>
+#include <vector>
+#include <thread>
 #include <algorithm>
 #include <functional>
 #include <iomanip>
@@ -50,15 +55,28 @@
 sosemanuk_key_context key_context;
 sosemanuk_run_context run_context;
 
-static std::mt19937 rng;
+static std::mt19937_64 rng;
 
 static void reseed_rng()
 {
     std::random_device entropy_source;
-    std::seed_seq::result_type data[std::mt19937::state_size];
-    std::generate_n(data, std::mt19937::state_size, std::ref(entropy_source));
+    int stack_marker = 0;
+    std::vector<std::uint32_t> data(std::mt19937_64::state_size * 2 + 8);
+    for (auto &w : data)
+        w = entropy_source();
 
-    std::seed_seq prng_seed(data, data + std::mt19937::state_size);
+    std::uint64_t extra[4] = {
+        (std::uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count(),
+        (std::uint64_t)std::chrono::steady_clock::now().time_since_epoch().count(),
+        (std::uint64_t)std::hash<std::thread::id>()(std::this_thread::get_id()),
+        (std::uint64_t)(std::uintptr_t)&stack_marker
+    };
+    for (int i = 0; i < 4; i++) {
+        data[i * 2] ^= (std::uint32_t)extra[i];
+        data[i * 2 + 1] ^= (std::uint32_t)(extra[i] >> 32);
+    }
+
+    std::seed_seq prng_seed(data.begin(), data.end());
     rng.seed(prng_seed);
 }
 
@@ -296,9 +314,14 @@ do_modulus(Var a, Var b)
     } else {
         if (a.type == TYPE_INT)
         {
-            const auto n = a.v.num;
-            const auto d = b.v.num;
-            const auto result = (n % d + d) % d;
+            const Num n = a.v.num;
+            const Num d = b.v.num;
+            /* Floored modulus (the result takes the sign of the divisor).
+             * Avoid `n % -1', which traps for the most negative integer, and
+             * `n % d + d', which can overflow for large divisors. */
+            Num result = (d == -1) ? 0 : n % d;
+            if (result != 0 && ((result < 0) != (d < 0)))
+                result += d;
             ans.type = TYPE_INT;
             ans.v.num = result;
         }
@@ -328,8 +351,10 @@ do_divide(Var a, Var b)
         ans.v.err = E_DIV;
     } else if (a.type == TYPE_INT) {
         ans.type = TYPE_INT;
-        if (a.v.num == MININT && b.v.num == -1)
-            ans.v.num = MININT;
+        /* The most negative integer divided by -1 overflows (and traps).
+         * Negate in unsigned arithmetic so it wraps, like other overflow. */
+        if (b.v.num == -1)
+            ans.v.num = (Num) (0 - (UNum) a.v.num);
         else
             ans.v.num = a.v.num / b.v.num;
     } else { // must be float
@@ -362,7 +387,7 @@ do_power(Var lhs, Var rhs)
         if (b < 0) {
             switch (a) {
                 case -1:
-                    ans.v.num = (b & 1) ? 1 : -1;
+                    ans.v.num = (b & 1) ? -1 : 1;
                     break;
                 case 0:
                     ans.type = TYPE_ERR;
@@ -797,24 +822,32 @@ bf_reseed_random(Var arglist, Byte next, void *vdata, Objid progr)
     return no_var_pack();
 }
 
-/* Return a random floating point value between 0.0..args[1] or args[1]..args[2] */
+/* Return a random floating point value between 0.0..args[1] or args[1]..args[2], rounded to args[3] decimal places */
 static package
 bf_frandom(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    double fmin = (arglist.v.list[0].v.num > 1 ? arglist.v.list[1].v.fnum : 0.0);
-    double fmax = (arglist.v.list[0].v.num > 1 ? arglist.v.list[2].v.fnum : arglist.v.list[1].v.fnum);
+    int nargs = arglist.v.list[0].v.num;
+    double fmin = (nargs > 1 ? arglist.v.list[1].v.fnum : 0.0);
+    double fmax = (nargs > 1 ? arglist.v.list[2].v.fnum : arglist.v.list[1].v.fnum);
+    bool has_precision = (nargs > 2);
+    Num precision = (has_precision ? arglist.v.list[3].v.num : 0);
 
     free_var(arglist);
 
-    double f = (double)rand() / RAND_MAX;
+    if (has_precision && (precision < 0 || precision > 15))
+        return make_error_pack(E_INVARG);
+
+    double f = std::generate_canonical<double, std::numeric_limits<double>::digits>(rng);
     f = fmin + f * (fmax - fmin);
 
-    Var ret;
-    ret.type = TYPE_FLOAT;
-    ret.v.fnum = f;
+    if (has_precision) {
+        double scale = pow(10.0, (double)precision);
+        f = round(f * scale) / scale;
+        double lo = std::min(fmin, fmax), hi = std::max(fmin, fmax);
+        f = std::min(std::max(f, lo), hi);
+    }
 
-    return make_var_pack(ret);
-
+    return make_var_pack(Var::new_float(f));
 }
 
 /* Round numbers to the nearest integer value to args[1] */
@@ -984,7 +1017,7 @@ register_numbers(void)
     register_function("abs", 1, 1, bf_abs, TYPE_NUMERIC);
     register_function("random", 0, 2, bf_random, TYPE_INT, TYPE_INT);
     register_function("reseed_random", 0, 0, bf_reseed_random);
-    register_function("frandom", 1, 2, bf_frandom, TYPE_FLOAT, TYPE_FLOAT);
+    register_function("frandom", 1, 3, bf_frandom, TYPE_FLOAT, TYPE_FLOAT, TYPE_INT);
     register_function("round", 1, 1, bf_round, TYPE_FLOAT);
     register_function("random_bytes", 1, 1, bf_random_bytes, TYPE_INT);
     register_function("time", 0, 0, bf_time);
