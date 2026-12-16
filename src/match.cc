@@ -15,6 +15,8 @@
     Pavel@Xerox.Com
  *****************************************************************************/
 
+#include <errno.h>
+#include <limits.h>
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
@@ -329,19 +331,24 @@ parse_ordinal_token(const char *word)
     while (*p && isdigit((unsigned char)*p))
         p++;
 
-    if (p != word && *p == '.') {
-        int ordinal = (int)strtol(word, nullptr, 10);
-        return std::make_pair(ordinal, std::string(p + 1));
+    /* Numbers too big to be an ordinal are treated as plain text. */
+    long number = 0;
+    if (p != word) {
+        errno = 0;
+        number = strtol(word, nullptr, 10);
+        if (errno == ERANGE || number > INT_MAX)
+            return std::make_pair(0, std::string(word));
     }
+
+    if (p != word && *p == '.')
+        return std::make_pair((int) number, std::string(p + 1));
 
     if (p != word
             && (!strcasecmp(p, "st")
                 || !strcasecmp(p, "nd")
                 || !strcasecmp(p, "rd")
-                || !strcasecmp(p, "th"))) {
-        int ordinal = (int)strtol(word, nullptr, 10);
-        return std::make_pair(ordinal, std::string());
-    }
+                || !strcasecmp(p, "th")))
+        return std::make_pair((int) number, std::string());
 
     std::string lowered = lower_string(word);
     auto found = base_ordinals.find(lowered);

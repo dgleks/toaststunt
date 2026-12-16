@@ -24,7 +24,10 @@
 #include <string>
 #include <vector>
 #include <regex>
+#include <tuple>
+#include <unordered_set>
 #include <unordered_map>
+#include <map>
 
 #include <ctype.h>
 #include <string.h>
@@ -1048,42 +1051,6 @@ bf_all_members(Var arglist, Byte next, void *vdata, Objid progr)
     return background_thread(all_members_thread_callback, &arglist);
 }
 
-static const std::vector<std::regex> UNCOUNTABLE_RULES = {
-    std::regex("adulthood"), std::regex("advice"), std::regex("agenda"),
-    std::regex("aid"), std::regex("aircraft"), std::regex("alcohol"),
-    std::regex("ammo"), std::regex("analytics"), std::regex("anime"),
-    std::regex("athletics"), std::regex("audio"), std::regex("bison"),
-    std::regex("blood"), std::regex("bream"), std::regex("buffalo"),
-    std::regex("butter"), std::regex("carp"), std::regex("cash"),
-    std::regex("chassis"), std::regex("chess"), std::regex("clothing"),
-    std::regex("cod"), std::regex("commerce"), std::regex("cooperation"),
-    std::regex("corps"), std::regex("debris"), std::regex("diabetes"),
-    std::regex("digestion"), std::regex("elk"), std::regex("energy"),
-    std::regex("equipment"), std::regex("excretion"), std::regex("expertise"),
-    std::regex("firmware"), std::regex("flounder"), std::regex("fun"),
-    std::regex("gallows"), std::regex("garbage"), std::regex("graffiti"),
-    std::regex("hardware"), std::regex("headquarters"), std::regex("health"),
-    std::regex("herpes"), std::regex("highjinks"), std::regex("homework"),
-    std::regex("housework"), std::regex("information"), std::regex("jeans"),
-    std::regex("justice"), std::regex("kudos"), std::regex("labour"),
-    std::regex("literature"), std::regex("machinery"), std::regex("mackerel"),
-    std::regex("mail"), std::regex("media"), std::regex("mews"),
-    std::regex("moose"), std::regex("music"), std::regex("mud"),
-    std::regex("manga"), std::regex("news"), std::regex("only"),
-    std::regex("personnel"), std::regex("pike"), std::regex("plankton"),
-    std::regex("pliers"), std::regex("police"), std::regex("pollution"),
-    std::regex("premises"), std::regex("rain"), std::regex("research"),
-    std::regex("rice"), std::regex("salmon"), std::regex("scissors"),
-    std::regex("series"), std::regex("sewage"), std::regex("shambles"),
-    std::regex("shrimp"), std::regex("software"), std::regex("staff"),
-    std::regex("swine"), std::regex("tennis"), std::regex("traffic"),
-    std::regex("transportation"), std::regex("trout"), std::regex("tuna"),
-    std::regex("wealth"), std::regex("welfare"), std::regex("whiting"),
-    std::regex("wildebeest"), std::regex("wildlife"), std::regex("you"),
-    std::regex("pok[e]mon$"), std::regex("[^aeiou]ese$"), std::regex("deer$"),
-    std::regex("fish$"), std::regex("measles$"), std::regex("o[iu]s$")
-};
-
 static const std::map<std::string, std::string> IRREGULAR_SINGULAR_RULES = {
     { "anathema", "anathemata" },
     { "axe", "axes" },
@@ -1190,131 +1157,194 @@ static const std::map<std::string, std::string> IRREGULAR_PLURAL_RULES = {
     { "yourselves", "yourself" }
 };
 
-static const std::vector<std::tuple<std::regex, std::string>> SINGULARIZATION_RULES = {
-    std::tuple<std::regex, std::string>( std::regex("(agend|addend|millenni|dat|extrem|bacteri|desiderat|strat|candelabr|errat|ov|symposi|curricul|quor)a$"), "$1um" ),
-    std::tuple<std::regex, std::string>( std::regex("(alumn|alg|vertebr)ae$"), "$1a" ),
-    std::tuple<std::regex, std::string>( std::regex("(alumn|syllab|vir|radi|nucle|fung|cact|stimul|termin|bacill|foc|uter|loc|strat)(?:us|i)$"), "$1us" ),
-    std::tuple<std::regex, std::string>( std::regex("(analy|diagno|parenthe|progno|synop|the|empha|cri|ne)(?:sis|ses)$"), "$1sis" ),
-    std::tuple<std::regex, std::string>( std::regex("(apheli|hyperbat|periheli|asyndet|noumen|phenomen|criteri|organ|prolegomen|hedr|automat)a$"), "$1on" ),
-    std::tuple<std::regex, std::string>( std::regex("(ar|(?:wo|[ae])l|[eo][ao])ves$"), "$1f" ),
-    std::tuple<std::regex, std::string>( std::regex("(child)ren$"), "$1" ),
-    std::tuple<std::regex, std::string>( std::regex("(cod|mur|sil|vert|ind)ices$"), "$1ex" ),
-    std::tuple<std::regex, std::string>( std::regex("(dg|ss|ois|lk|ok|wn|mb|th|ch|ec|oal|is|ck|ix|sser|ts|wb)ies$"), "$1ie" ),
-    std::tuple<std::regex, std::string>( std::regex("(eau)x?$"), "$1" ),
-    std::tuple<std::regex, std::string>( std::regex("(matr|append)ices$"), "$1ix" ),
-    std::tuple<std::regex, std::string>( std::regex("(movie|twelve|abuse|e[mn]u)s$"), "$1" ),
-    std::tuple<std::regex, std::string>( std::regex("(pe)(rson|ople)$"), "$1rson" ),
-    std::tuple<std::regex, std::string>( std::regex("(seraph|cherub)im$"), "$1" ),
-    std::tuple<std::regex, std::string>( std::regex("(ss)$"), "$1" ),
-    std::tuple<std::regex, std::string>( std::regex("(test)(?:is|es)$"), "$1is" ),
-    std::tuple<std::regex, std::string>( std::regex("(wi|kni|(?:after|half|high|low|mid|non|night|[^w]|^)li)ves$"), "$1fe" ),
-    std::tuple<std::regex, std::string>( std::regex("(x|ch|ss|sh|zz|tto|go|cho|alias|[^aou]us|t[lm]as|gas|(?:her|at|gr)o|[aeiou]ris)(?:es)?$"), "$1" ),
-    std::tuple<std::regex, std::string>( std::regex("b((?:tit)?m|l)ice$"), "$1ouse" ),
-    std::tuple<std::regex, std::string>( std::regex("b(l|(?:neck|cross|hog|aun)?t|coll|faer|food|gen|goon|group|hipp|junk|vegg|(?:pork)?p|charl|calor|cut)ies$"), "$1ie" ),
-    std::tuple<std::regex, std::string>( std::regex("b(mon|smil)ies$"), "$1ey" ),
-    std::tuple<std::regex, std::string>( std::regex("ies$"), "y" ),
-    std::tuple<std::regex, std::string>( std::regex("men$"), "man" ),
-    std::tuple<std::regex, std::string>( std::regex("s$"), "" )
+/* pluralize() is a port of the JavaScript "pluralize" library.  As there,
+ * irregular words are checked first, then uncountable words, then the
+ * rules.  Rules are listed in the library's order and tried from the last
+ * one to the first; the first rule whose pattern matches anywhere in the
+ * word is applied once, even if that leaves the word unchanged.
+ */
+
+static const std::unordered_set<std::string> UNCOUNTABLE_WORDS = {
+    "adulthood", "advice", "agenda", "aid", "aircraft", "alcohol", "ammo",
+    "analytics", "anime", "athletics", "audio", "bison", "blood", "bream",
+    "buffalo", "butter", "carp", "cash", "chassis", "chess", "clothing", "cod",
+    "commerce", "cooperation", "corps", "debris", "diabetes", "digestion",
+    "elk", "energy", "equipment", "excretion", "expertise", "firmware",
+    "flounder", "fun", "gallows", "garbage", "graffiti", "hardware",
+    "headquarters", "health", "herpes", "highjinks", "homework", "housework",
+    "information", "jeans", "justice", "kudos", "labour", "literature",
+    "machinery", "mackerel", "mail", "media", "mews", "moose", "music", "mud",
+    "manga", "news", "only", "personnel", "pike", "plankton", "pliers",
+    "police", "pollution", "premises", "rain", "research", "rice", "salmon",
+    "scissors", "series", "sewage", "shambles", "shrimp", "software", "staff",
+    "swine", "tennis", "traffic", "transportation", "trout", "tuna", "wealth",
+    "welfare", "whiting", "wildebeest", "wildlife", "you"
 };
 
-static const std::vector<std::tuple<std::regex, std::string>> PLURALIZATION_RULES = {
-    std::tuple<std::regex, std::string>( std::regex("(?:(kni|wi|li)fe|(ar|l|ea|eo|oa|hoo)f)$"), "$1$2ves" ),
-    std::tuple<std::regex, std::string>( std::regex("([^aeiou]ese)$"), "$1" ),
-    std::tuple<std::regex, std::string>( std::regex("([^aeiouy]|qu)y$"), "$1ies" ),
-    std::tuple<std::regex, std::string>( std::regex("([^ch][ieo][ln])ey$"), "$1ies" ),
-    std::tuple<std::regex, std::string>( std::regex("([^l]ias|[aeiou]las|[ejzr]as|[iu]am)$"), "$1" ),
-    std::tuple<std::regex, std::string>( std::regex("(agend|addend|millenni|dat|extrem|bacteri|desiderat|strat|candelabr|errat|ov|symposi|curricul|automat|quor)(?:a|um)$"), "$1a" ),
-    std::tuple<std::regex, std::string>( std::regex("(alias|[^aou]us|t[lm]as|gas|ris)$"), "$1es" ),
-    std::tuple<std::regex, std::string>( std::regex("(alumn|alg|vertebr)(?:a|ae)$"), "$1ae" ),
-    std::tuple<std::regex, std::string>( std::regex("(alumn|syllab|vir|radi|nucle|fung|cact|stimul|termin|bacill|foc|uter|loc|strat)(?:us|i)$"), "$1i" ),
-    std::tuple<std::regex, std::string>( std::regex("(apheli|hyperbat|periheli|asyndet|noumen|phenomen|criteri|organ|prolegomen|hedr|automat)(?:a|on)$"), "$1a" ),
-    std::tuple<std::regex, std::string>( std::regex("(ax|test)is$"), "$1es" ),
-    std::tuple<std::regex, std::string>( std::regex("(child)(?:ren)?$"), "$1ren" ),
-    std::tuple<std::regex, std::string>( std::regex("(e[mn]u)s?$"), "$1s" ),
-    std::tuple<std::regex, std::string>( std::regex("(her|at|gr)o$"), "$1oes" ),
-    std::tuple<std::regex, std::string>( std::regex("(matr|cod|mur|sil|vert|ind|append)(?:ix|ex)$"), "$1ices" ),
-    std::tuple<std::regex, std::string>( std::regex("(pe)(?:rson|ople)$"), "$1ople" ),
-    std::tuple<std::regex, std::string>( std::regex("(seraph|cherub)(?:im)?$"), "$1im" ),
-    std::tuple<std::regex, std::string>( std::regex("(x|ch|ss|sh|zz)$"), "$1es" ),
-    std::tuple<std::regex, std::string>( std::regex("[^u0000-u007F]$"), "$0" ),
-    std::tuple<std::regex, std::string>( std::regex("b((?:tit)?m|l)(?:ice|ouse)$"), "$1ice" ),
-    std::tuple<std::regex, std::string>( std::regex("eaux$"), "$0" ),
-    std::tuple<std::regex, std::string>( std::regex("m[ae]n$"), "men" ),
-    std::tuple<std::regex, std::string>( std::regex("s?$"), "s" ),
-    std::tuple<std::regex, std::string>( std::regex("sisi"), "ses" ),
-    std::tuple<std::regex, std::string>( std::regex("thou"), "you" )
+/* Uncountable word endings, e.g. "goldfish" and "reindeer". */
+static const std::vector<std::regex> UNCOUNTABLE_PATTERNS = {
+    std::regex("pok(e|\xc3\xa9)mon$", std::regex::icase),
+    std::regex("[^aeiou]ese$", std::regex::icase),
+    std::regex("deer$", std::regex::icase),
+    std::regex("fish$", std::regex::icase),
+    std::regex("measles$", std::regex::icase),
+    std::regex("o[iu]s$", std::regex::icase),
+    std::regex("pox$", std::regex::icase),
+    std::regex("sheep$", std::regex::icase)
 };
+
+typedef std::tuple<std::regex, std::string> inflection_rule;
+
+static inflection_rule
+make_rule(const char *pattern, const char *replacement)
+{
+    return inflection_rule(std::regex(pattern, std::regex::icase), replacement);
+}
+
+static const std::vector<inflection_rule> SINGULARIZATION_RULES = {
+    make_rule("s$", ""),
+    make_rule("(ss)$", "$1"),
+    make_rule("(wi|kni|(?:after|half|high|low|mid|non|night|[^\\w]|^)li)ves$", "$1fe"),
+    make_rule("(ar|(?:wo|[ae])l|[eo][ao])ves$", "$1f"),
+    make_rule("ies$", "y"),
+    make_rule("(dg|ss|ois|lk|ok|wn|mb|th|ch|ec|oal|is|ck|ix|sser|ts|wb)ies$", "$1ie"),
+    make_rule("\\b(l|(?:neck|cross|hog|aun)?t|coll|faer|food|gen|goon|group|hipp|junk|vegg|(?:pork)?p|charl|calor|cut)ies$", "$1ie"),
+    make_rule("\\b(mon|smil)ies$", "$1ey"),
+    make_rule("\\b((?:tit)?m|l)ice$", "$1ouse"),
+    make_rule("(seraph|cherub)im$", "$1"),
+    make_rule("(x|ch|ss|sh|zz|tto|go|cho|alias|[^aou]us|t[lm]as|gas|(?:her|at|gr)o|[aeiou]ris)(?:es)?$", "$1"),
+    make_rule("(analy|diagno|parenthe|progno|synop|the|empha|cri|ne)(?:sis|ses)$", "$1sis"),
+    make_rule("(movie|twelve|abuse|e[mn]u)s$", "$1"),
+    make_rule("(test)(?:is|es)$", "$1is"),
+    make_rule("(alumn|syllab|vir|radi|nucle|fung|cact|stimul|termin|bacill|foc|uter|loc|strat)(?:us|i)$", "$1us"),
+    make_rule("(agend|addend|millenni|dat|extrem|bacteri|desiderat|strat|candelabr|errat|ov|symposi|curricul|quor)a$", "$1um"),
+    make_rule("(apheli|hyperbat|periheli|asyndet|noumen|phenomen|criteri|organ|prolegomen|hedr|automat)a$", "$1on"),
+    make_rule("(alumn|alg|vertebr)ae$", "$1a"),
+    make_rule("(cod|mur|sil|vert|ind)ices$", "$1ex"),
+    make_rule("(matr|append)ices$", "$1ix"),
+    make_rule("(pe)(rson|ople)$", "$1rson"),
+    make_rule("(child)ren$", "$1"),
+    make_rule("(eau)x?$", "$1"),
+    make_rule("men$", "man")
+};
+
+static const std::vector<inflection_rule> PLURALIZATION_RULES = {
+    make_rule("s?$", "s"),
+    make_rule("([^aeiou]ese)$", "$1"),
+    make_rule("(ax|test)is$", "$1es"),
+    make_rule("(alias|[^aou]us|t[lm]as|gas|ris)$", "$1es"),
+    make_rule("(e[mn]u)s?$", "$1s"),
+    make_rule("([^l]ias|[aeiou]las|[ejzr]as|[iu]am)$", "$1"),
+    make_rule("(alumn|syllab|vir|radi|nucle|fung|cact|stimul|termin|bacill|foc|uter|loc|strat)(?:us|i)$", "$1i"),
+    make_rule("(alumn|alg|vertebr)(?:a|ae)$", "$1ae"),
+    make_rule("(seraph|cherub)(?:im)?$", "$1im"),
+    make_rule("(her|at|gr)o$", "$1oes"),
+    make_rule("(agend|addend|millenni|dat|extrem|bacteri|desiderat|strat|candelabr|errat|ov|symposi|curricul|automat|quor)(?:a|um)$", "$1a"),
+    make_rule("(apheli|hyperbat|periheli|asyndet|noumen|phenomen|criteri|organ|prolegomen|hedr|automat)(?:a|on)$", "$1a"),
+    make_rule("sis$", "ses"),
+    make_rule("(?:(kni|wi|li)fe|(ar|l|ea|eo|oa|hoo)f)$", "$1$2ves"),
+    make_rule("([^aeiouy]|qu)y$", "$1ies"),
+    make_rule("([^ch][ieo][ln])ey$", "$1ies"),
+    make_rule("(x|ch|ss|sh|zz)$", "$1es"),
+    make_rule("(matr|cod|mur|sil|vert|ind|append)(?:ix|ex)$", "$1ices"),
+    make_rule("\\b((?:tit)?m|l)(?:ice|ouse)$", "$1ice"),
+    make_rule("(pe)(?:rson|ople)$", "$1ople"),
+    make_rule("(child)(?:ren)?$", "$1ren"),
+    make_rule("eaux$", "$&"),
+    make_rule("m[ae]n$", "men"),
+    make_rule("^thou$", "you")
+};
+
+static std::string
+ascii_lower(std::string s)
+{
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return (char) tolower(c); });
+    return s;
+}
+
+static std::string
+ascii_upper(std::string s)
+{
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return (char) toupper(c); });
+    return s;
+}
+
+/* Give `result' the capitalization of `word': all lower, ALL UPPER or
+ * Capitalized. */
+static std::string
+restore_case(const std::string &word, const std::string &result)
+{
+    if (word == ascii_lower(word))
+        return ascii_lower(result);
+    if (word == ascii_upper(word))
+        return ascii_upper(result);
+    if (isupper((unsigned char) word[0])) {
+        std::string capitalized = ascii_lower(result);
+        if (!capitalized.empty())
+            capitalized[0] = (char) toupper((unsigned char) capitalized[0]);
+        return capitalized;
+    }
+    return ascii_lower(result);
+}
+
+static const std::string *
+find_irregular(const std::map<std::string, std::string> &rules,
+               const std::string &token, bool want_key)
+{
+    for (const auto &pair : rules)
+        if (ascii_lower(pair.first) == token)
+            return want_key ? &pair.first : &pair.second;
+    return nullptr;
+}
+
+static std::string
+inflect(const std::string &word, bool plural)
+{
+    const std::string token = ascii_lower(word);
+    const auto &replace_map = plural ? IRREGULAR_SINGULAR_RULES : IRREGULAR_PLURAL_RULES;
+    const auto &keep_map = plural ? IRREGULAR_PLURAL_RULES : IRREGULAR_SINGULAR_RULES;
+
+    if (token.empty())
+        return word;
+
+    if (find_irregular(keep_map, token, true))
+        return word;
+    if (const std::string *replacement = find_irregular(replace_map, token, false))
+        return restore_case(word, *replacement);
+
+    if (UNCOUNTABLE_WORDS.count(token))
+        return word;
+    for (const std::regex &pattern : UNCOUNTABLE_PATTERNS)
+        if (std::regex_search(token, pattern))
+            return word;
+
+    /* Words ending in a non-ASCII character are left alone. */
+    if (plural && (unsigned char) token.back() >= 0x80)
+        return word;
+
+    const auto &rules = plural ? PLURALIZATION_RULES : SINGULARIZATION_RULES;
+    for (auto rule = rules.rbegin(); rule != rules.rend(); ++rule) {
+        if (std::regex_search(token, std::get<0>(*rule))) {
+            std::string result = std::regex_replace(token, std::get<0>(*rule), std::get<1>(*rule),
+                                                    std::regex_constants::format_first_only);
+            return restore_case(word, result);
+        }
+    }
+
+    return word;
+}
 
 static package
 bf_pluralize(Var arglist, Byte next, void *vdata, Objid progr)
-{
-    Var r;
-    r.type = TYPE_STR;
+{   /* (word [, quantity]) -- the singular form, or the plural form when quantity isn't 1 */
+    bool plural = arglist.v.list[0].v.num == 2 && arglist.v.list[2].v.num != 1;
+    std::string result = inflect(arglist.v.list[1].v.str, plural);
 
-    int quantity = 1;
-    if (arglist.v.list[0].v.num == 2)
-      quantity = arglist.v.list[2].v.num;
-    std::string token = std::string(arglist.v.list[1].v.str);
-
-    // check for uncountables
-    for (const std::regex &rule : UNCOUNTABLE_RULES) {
-        if (std::regex_match(token, rule)) {
-            r.v.str = str_dup(arglist.v.list[1].v.str);
-            free_var(arglist);
-            return make_var_pack(r);
-        }
-    }
-
-    // check for irregulars
-    if (quantity == 1) {
-        for (const auto& pair : IRREGULAR_SINGULAR_RULES) {
-            if (token == pair.first) {
-                r.v.str = str_dup(arglist.v.list[1].v.str);
-                free_var(arglist);
-                return make_var_pack(r);
-            }
-        }
-        for (const auto& pair : IRREGULAR_PLURAL_RULES) {
-            if (token == pair.first) {
-                r.v.str = str_dup(pair.second.c_str());
-                free_var(arglist);
-                return make_var_pack(r);
-            }
-        }
-    } else {
-        for (const auto& pair : IRREGULAR_PLURAL_RULES) {
-            if (token == pair.first) {
-                r.v.str = str_dup(arglist.v.list[1].v.str);
-                free_var(arglist);
-                return make_var_pack(r);
-            }
-        }
-        for (const auto& pair : IRREGULAR_SINGULAR_RULES) {
-            if (token == pair.first) {
-                r.v.str = str_dup(pair.second.c_str());
-                free_var(arglist);
-                return make_var_pack(r);
-            }
-        }
-    }
-
-    // Guard checks over, now to do actual replacements
-    for (const auto& pair : quantity == 1 ? SINGULARIZATION_RULES : PLURALIZATION_RULES) {
-        std::string result = std::regex_replace(token, std::get<0>(pair), std::get<1>(pair));
-        if (result != token) {
-            // We had a replacement.
-            r.v.str = str_dup(result.c_str());
-            free_var(arglist);
-            return make_var_pack(r);
-        }
-    }
-
-    // No matches found the word is already correct.
-    r.v.str = str_dup(arglist.v.list[1].v.str);
     free_var(arglist);
-    return make_var_pack(r);
+    return make_var_pack(str_dup_to_var(result.c_str()));
 }
-
 
 static package
 bf_complex_match(Var arglist, Byte next, void *vdata, Objid progr)
@@ -2039,52 +2069,45 @@ bf_str_trimr(Var arglist, Byte next, void *vdata, Objid progr)
     return make_var_pack(result);
 }
 
+/* Shared body of strpad(), strpadl() and strpadr().  The padded result is
+ * subject to max_string_concat, like any other string the server builds. */
 static package
-bf_str_pad(Var arglist, Byte next, void *vdata, Objid progr)
+str_pad_common(Var arglist, string_op_mode mode)
 {
     char c = ' ';
-    int width = arglist.v.list[2].v.num;
+    Num width = arglist.v.list[2].v.num;
 
     if (width < 0 || !get_single_char_arg(arglist, 3, &c)) {
         free_var(arglist);
         return make_error_pack(E_INVARG);
     }
 
-    Var result = str_dup_to_var(pad_string(arglist.v.list[1].v.str, width, c, STR_OP_BOTH).c_str());
+    if (width > server_int_option_cached(SVO_MAX_STRING_CONCAT)) {
+        free_var(arglist);
+        return make_space_pack();
+    }
+
+    Var result = str_dup_to_var(pad_string(arglist.v.list[1].v.str, (int) width, c, mode).c_str());
     free_var(arglist);
     return make_var_pack(result);
+}
+
+static package
+bf_str_pad(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    return str_pad_common(arglist, STR_OP_BOTH);
 }
 
 static package
 bf_str_padr(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    char c = ' ';
-    int width = arglist.v.list[2].v.num;
-
-    if (width < 0 || !get_single_char_arg(arglist, 3, &c)) {
-        free_var(arglist);
-        return make_error_pack(E_INVARG);
-    }
-
-    Var result = str_dup_to_var(pad_string(arglist.v.list[1].v.str, width, c, STR_OP_RIGHT).c_str());
-    free_var(arglist);
-    return make_var_pack(result);
+    return str_pad_common(arglist, STR_OP_RIGHT);
 }
 
 static package
 bf_str_padl(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    char c = ' ';
-    int width = arglist.v.list[2].v.num;
-
-    if (width < 0 || !get_single_char_arg(arglist, 3, &c)) {
-        free_var(arglist);
-        return make_error_pack(E_INVARG);
-    }
-
-    Var result = str_dup_to_var(pad_string(arglist.v.list[1].v.str, width, c, STR_OP_LEFT).c_str());
-    free_var(arglist);
-    return make_var_pack(result);
+    return str_pad_common(arglist, STR_OP_LEFT);
 }
 
 static package
@@ -2151,9 +2174,15 @@ escape_string(const char *text)
 static package
 bf_str_escape(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    Var result = str_dup_to_var(escape_string(arglist.v.list[1].v.str).c_str());
+    /* Escaping can make a string up to four times longer. */
+    std::string escaped = escape_string(arglist.v.list[1].v.str);
+
     free_var(arglist);
-    return make_var_pack(result);
+
+    if ((Num) escaped.size() > server_int_option_cached(SVO_MAX_STRING_CONCAT))
+        return make_space_pack();
+
+    return make_var_pack(str_dup_to_var(escaped.c_str()));
 }
 
 static int

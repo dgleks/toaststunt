@@ -3330,10 +3330,20 @@ const char* enum_to_c_str(token_op op) {
     }
 }
 
+/* Hand `token' to `tokens', or free it if there's nothing in it, then start
+ * a new TEXT token. */
 #define COMMIT_AND_ADD(tokens, token) \
 do { \
-    if (!token->totally_empty()) tokens.push_back(std::unique_ptr<InputToken, TokenCleaner>(token));  \
+    COMMIT_TOKEN(tokens, token); \
     token = new_token(token_op::TEXT); \
+} while (0)
+
+#define COMMIT_TOKEN(tokens, token) \
+do { \
+    if (token->totally_empty()) \
+        free_token(token); \
+    else \
+        tokens.push_back(std::unique_ptr<InputToken, TokenCleaner>(token)); \
 } while (0)
 
 typedef struct {
@@ -3435,6 +3445,24 @@ static bool isGrammaticalPunctuation(char c) {
     return false; // Character is not a punctuation mark
 }
 
+/* The object number in a "#123" token, or NOTHING if the text isn't one or
+ * names an invalid object. */
+static Objid
+token_object_number(const char *text)
+{
+    char *end;
+
+    if (!isdigit((unsigned char) text[0]))
+        return NOTHING;
+
+    errno = 0;
+    long long n = strtoll(text, &end, 10);
+    if (*end != '\0' || errno == ERANGE || n > INTNUM_MAX || !valid((Objid) n))
+        return NOTHING;
+
+    return (Objid) n;
+}
+
 struct TokenCleaner {
     void operator()(InputToken* token) {
         if (!token) return;
@@ -3446,12 +3474,13 @@ static package
 bf_tokenize_input(Var arglist, Byte next, void *vdata, Objid progr)
 { /* (player, pose [, targets [, keys]]) */
 
-    Var target_keys, keys;
+    Var target_keys, keys = new_list(0);
     if (arglist.v.list[0].v.num >= 3) {
         // All targets must be OBJs
         for (int i=1;i <= arglist.v.list[3].v.list[0].v.num;i++) {
             if (arglist.v.list[3].v.list[i].type != TYPE_OBJ) {
                 free_var(arglist);
+                free_var(keys);
                 return make_error_pack(E_INVARG);
             }
         }
@@ -3461,11 +3490,13 @@ bf_tokenize_input(Var arglist, Byte next, void *vdata, Objid progr)
             // There must be as many keys as there are targets.
             if (arglist.v.list[4].v.list[0].v.num != arglist.v.list[3].v.list[0].v.num) {
                 free_var(arglist);
+                free_var(keys);
                 return make_error_pack(E_INVARG);
             }
         }
 
         target_keys = arglist.v.list[0].v.num == 4 ? arglist.v.list[4] : arglist.v.list[3];
+        free_var(keys);
         keys = compile_keys(&target_keys);
         if (keys.v.list[0].v.num <= 0) {
             free_var(arglist);
@@ -3492,8 +3523,8 @@ bf_tokenize_input(Var arglist, Byte next, void *vdata, Objid progr)
         if (token->operation == token_op::SPEECH) {
             // Speech mode is fairly closed loop and simple. We're just
             // gobbling up all speech until we reach our end character.
-            if (c == '"') {
-                // At " we end the speech and move on.
+            if (c == '"' || c == '\0') {
+                // At " (or the end of the input) we end the speech and move on.
                 COMMIT_AND_ADD(tokens, token);
                 continue;
             }
@@ -3504,12 +3535,12 @@ bf_tokenize_input(Var arglist, Byte next, void *vdata, Objid progr)
         // This is probably TEXT mode. It's the meat of the parser.
         // Very first we check if we're entering speech mode as it's tbh the easiest
         if (c == '"') {
-          if (!token->totally_empty()) COMMIT_AND_ADD(tokens, token); // Reboot token if we we're on a word
+          COMMIT_TOKEN(tokens, token); // Keep the word we were on, if any
           token = new_token(token_op::SPEECH);
           continue;
         }
-        bool is_punct = std::ispunct(c) && c != '-' && c != '&' && c != '-';
-        bool is_space = std::isspace(c);
+        bool is_punct = std::ispunct((unsigned char) c) && c != '-' && c != '&';
+        bool is_space = std::isspace((unsigned char) c);
         // EXPLANATION:
         // How token splitting works is that a token is composed of several truths:
         // CONTENT will never have punctuation only spaces and words
@@ -3561,13 +3592,13 @@ bf_tokenize_input(Var arglist, Byte next, void *vdata, Objid progr)
         } else if (stream_cmp(token->prefix, "%")) {
             token->operation = token_op::SUBSTITUTION;
             reset_stream(token->prefix);
-        } else if (stream_cmp(token->prefix, "#") && atoi(str_dup(stream_contents(token->content))) > 0) {
-            // We'll always resolve #OBJs into targets
-            Objid match = atoi(str_dup(stream_contents(token->content)));
+        } else if (stream_cmp(token->prefix, "#")
+                   && (match = token_object_number(stream_contents(token->content))) != NOTHING) {
+            // We'll always resolve #OBJs naming a valid object into targets
             subject = match;
             stream_delete_char(token->prefix);
             reset_stream(token->content);
-            stream_add_string(token->content, str_dup(db_object_name(match)));
+            stream_add_string(token->content, db_object_name(match));
             token->operation = token_op::TARGET;
             token->target = subject;
             if (c == '\'' && (input_length > i + 1) && input_string[i+1] == 's') {
@@ -3579,7 +3610,7 @@ bf_tokenize_input(Var arglist, Byte next, void *vdata, Objid progr)
             COMMIT_AND_ADD(tokens, token);
             continue;
         } else if (nargs >= 3
-            && std::isupper(stream_first_char(token->content)) 
+            && std::isupper((unsigned char) stream_first_char(token->content)) 
             && stream_length(token->content) > 3 
             && (matches = complex_match(stream_contents(token->content), &keys)).size() == 1) {
             // If we match this we found something in the local area that matches.
@@ -3616,12 +3647,12 @@ bf_tokenize_input(Var arglist, Byte next, void *vdata, Objid progr)
         } else if (is_space) {
             stream_add_char(token->postfix, c);
             COMMIT_AND_ADD(tokens, token);
-        } else if (stream_length(token->postfix) != 0 && std::ispunct(stream_last_char(token->postfix))) {
+        } else if (stream_length(token->postfix) != 0 && std::ispunct((unsigned char) stream_last_char(token->postfix))) {
             // aggressive read ahead to catch any other useless characters...
             int ri = i + 1;
             for (ri; ri < input_length; ri++) {
                 c = input_string[ri];
-                if (!std::isspace(c) && !std::ispunct(c)) {
+                if (!std::isspace((unsigned char) c) && !std::ispunct((unsigned char) c)) {
                     i = ri - 1;
                     break;
                 } else if (c == '/' || c == '%' || c == '.' || c == '\"') {
@@ -3663,6 +3694,8 @@ bf_tokenize_input(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     // Here's where we disassemble this weird datastructure I've made into vars.
+    free_token(token);  // the empty token started after the last commit
+
     Var results = new_list(0);
     for (const auto& token : tokens) {
         Var result = new_map();
