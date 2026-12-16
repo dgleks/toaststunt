@@ -18,3 +18,8 @@
     - Build system is now CMake
     - Boolean (BOOL) type
     - Allow handling of SIGUSR signals in the database with `#0:handle_signal()`
+    - Command parser object matching: words can match an object's name and aliases in any order and by prefix, full matches are preferred over partial ones, and ordinals ("2nd sword", "second sword", "twenty-first sword", "2.sword") pick between several matches
+    - `$server_options.match_mode` controls where the command parser gets names and contents from. 0 (the default) uses .name, .aliases, and the contents of the player and their location; 1 calls `:aliases` and `:contents` verbs instead; 2 also calls `player:contents_for_match()`, which returns {keys, objects}. Missing or failing verbs fall back to the default behavior.
+    - Literal object numbers (`#123`) and `$name` references in commands only resolve for programmers. For everyone else they're matched like any other word.
+    - Raise the built-in function limit from 256 to 65,535. Databases are saved in format version 18, which servers without this change can't load.
+    - Removed `read_http()`, `simplex_noise()`, `file_version()`, `parse_ansi()`, `remove_ansi()`, and the ownership quota system (OWNERSHIP_QUOTA)
