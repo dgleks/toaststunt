@@ -1,0 +1,6 @@
+# The server is built and run on Linux/WSL; keep working-tree files LF even
+# when core.autocrlf is on (a CRLF Test.db or *.db will not load).
+* text=auto eol=lf
+
+# Committed upstream with CRLF; leave them byte-for-byte as they are.
+CMakeModules/*.cmake -text
