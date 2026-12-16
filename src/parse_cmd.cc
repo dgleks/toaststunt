@@ -213,10 +213,13 @@ finish_specials:
      * if there's a preposition,
      * find the iobj & dobj around it, if any
      */
+    match_cache matches;    /* gathered once, shared by iobj and dobj */
+    init_match_cache(&matches, user);
+
     if (pc.prep != PREP_NONE) {
         pc.prepstr = build_string(pend - pstart + 1, argv + pstart);
         pc.iobjstr = build_string(argc - (pend + 1), argv + (pend + 1));
-        pc.iobj = match_object(user, pc.iobjstr);
+        pc.iobj = match_object_cached(&matches, pc.iobjstr);
     } else {
         pc.prepstr = str_dup("");
         pc.iobjstr = str_dup("");
@@ -229,8 +232,10 @@ finish_specials:
         pc.dobj = NOTHING;
     } else {
         pc.dobjstr = build_string(dlen, argv + 1);
-        pc.dobj = match_object(user, pc.dobjstr);
+        pc.dobj = match_object_cached(&matches, pc.dobjstr);
     }
+
+    free_match_cache(&matches);
 
     free_str(buf);
 

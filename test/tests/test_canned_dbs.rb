@@ -18,8 +18,12 @@ class TestCannedDbs < Test::Unit::TestCase
 
   private
 
+  # The server always saves in its current database format, so the
+  # "Format Version" header line is left out of comparisons.
+  DIFF = %[diff -I '^\\*\\* LambdaMOO Database, Format Version [0-9]* \\*\\*$']
+
   def diff(first, second)
-    _, diff, _, wait = Open3.popen3 %[diff #{first} #{second}]
+    _, diff, _, wait = Open3.popen3 %[#{DIFF} #{first} #{second}]
     wait.value
 
     diff.readlines.map(&:chomp)
@@ -29,7 +33,7 @@ class TestCannedDbs < Test::Unit::TestCase
     _, _, log, wait = Open3.popen3 %[./moo #{original} #{backup} 9899]
     wait.value
 
-    _, diff, _, wait = Open3.popen3 %[diff #{original} #{backup}]
+    _, diff, _, wait = Open3.popen3 %[#{DIFF} #{original} #{backup}]
     wait.value
 
     [log.readlines.map(&:chomp), diff.readlines.map(&:chomp)]

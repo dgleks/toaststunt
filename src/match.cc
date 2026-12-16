@@ -578,9 +578,40 @@ compile_keys(Var *targets)
     return compile_keys_for_player(targets, NOTHING);
 }
 
+void
+init_match_cache(match_cache *cache, Objid player)
+{
+    cache->player = player;
+    cache->loaded = false;
+}
+
+void
+free_match_cache(match_cache *cache)
+{
+    if (cache->loaded) {
+        free_var(cache->keys);
+        free_var(cache->contents);
+        cache->loaded = false;
+    }
+}
+
 Objid
 match_object(Objid player, const char *name)
 {
+    match_cache cache;
+
+    init_match_cache(&cache, player);
+    Objid result = match_object_cached(&cache, name);
+    free_match_cache(&cache);
+
+    return result;
+}
+
+Objid
+match_object_cached(match_cache *cache, const char *name)
+{
+    Objid player = cache->player;
+
     if (name[0] == '\0')
         return NOTHING;
     if (!valid(player))
@@ -605,19 +636,21 @@ match_object(Objid player, const char *name)
     if (!strcasecmp(name, "here"))
         return db_object_location(player);
 
-    match_contents_data data = contents_for_match(player);
-    std::vector<int> matches = complex_match(name, &data.keys);
-    Objid result = AMBIGUOUS;
+    if (!cache->loaded) {
+        match_contents_data data = contents_for_match(player);
 
-    if (matches.empty()) {
-        result = FAILED_MATCH;
-    } else if (matches.size() == 1) {
-        result = data.contents.v.list[matches[0]].v.obj;
+        cache->keys = data.keys;
+        cache->contents = data.contents;
+        cache->loaded = true;
     }
 
-    free_var(data.keys);
-    free_var(data.contents);
-    return result;
+    std::vector<int> matches = complex_match(name, &cache->keys);
+
+    if (matches.empty())
+        return FAILED_MATCH;
+    if (matches.size() == 1)
+        return cache->contents.v.list[matches[0]].v.obj;
+    return AMBIGUOUS;
 }
 
 std::vector<int>
